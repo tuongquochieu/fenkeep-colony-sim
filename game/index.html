@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fenkeep — a stilt hamlet against the rising water</title>
+<link rel="stylesheet" href="./styles/hud.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div id="title-chip">FENKEEP</div>
+    <div id="day-readout">DAY 1 · WETMOON IN 6 DAYS · WATER +0</div>
+    <div id="time-controls">
+      <button id="btn-pause" class="tbtn" title="Pause (Space)">||</button>
+      <button id="btn-1x" class="tbtn pressed" title="Normal speed (1)">1X</button>
+      <button id="btn-3x" class="tbtn" title="Fast (3)">3X</button>
+    </div>
+    <button id="btn-build" class="tbtn wide" title="Build menu (B)">BUILD</button>
+    <button id="btn-chains" class="tbtn wide" title="Production chains (C)">CHAINS</button>
+    <button id="btn-zoom" class="tbtn" title="Zoom (Z)">ZOOM</button>
+    <button id="btn-sound" class="tbtn" title="Sound on/off (M)">SND</button>
+  </header>
+
+  <div id="stage-row">
+    <div id="stage">
+      <canvas id="map" width="384" height="240" aria-label="Fenkeep: a top-down stilt hamlet in a marsh. Click peat bogs, reed beds and water to set keepers to work; build cots, a smokehouse and lantern posts; keep the peat burning against the rising water."></canvas>
+
+      <section id="build-menu" class="panel hidden" aria-label="Build menu">
+        <h2>BUILD</h2>
+        <div id="build-list"></div>
+        <p id="build-hint">Pick a building, then click a plot. Keepers haul and hammer it up.</p>
+      </section>
+
+      <section id="chains-panel" class="panel hidden" aria-label="Production chains">
+        <h2>HOW FENKEEP EATS</h2>
+        <div id="chains-body"></div>
+      </section>
+
+      <section id="keeper-card" class="panel hidden" aria-label="Keeper card">
+        <h2 id="keeper-name">KEEPER</h2>
+        <p id="keeper-line1"></p>
+        <p id="keeper-line2"></p>
+      </section>
+
+      <div id="intro-banner">
+        <strong>FENKEEP</strong>
+        <span>Keep the peat burning. Click bog, reeds and water to set work. Click the rack to weave thatch. B builds. Survive to Day 30.</span>
+      </div>
+
+      <div id="end-overlay" class="hidden">
+        <h2 id="end-title">FENKEEP ENDURES</h2>
+        <p id="end-text"></p>
+        <button id="btn-restart" class="tbtn wide">PLAY AGAIN</button>
+      </div>
+    </div>
+
+    <aside id="side">
+      <section id="resources" class="panel">
+        <h2>STORES</h2>
+        <div id="resource-list"></div>
+      </section>
+      <section id="meters" class="panel">
+        <h2>THE THREE MOUTHS</h2>
+        <div id="meter-list"></div>
+        <p id="meter-note">Peat feeds hearth, lantern and smokehouse. Starve one and the marsh notices.</p>
+      </section>
+      <section id="roster" class="panel">
+        <h2>KEEPERS</h2>
+        <div id="roster-list"></div>
+      </section>
+      <section id="objective" class="panel">
+        <h2>THE KEEPING</h2>
+        <p id="objective-text">Survive to Day 30. House all six keepers before the water takes the low plots.</p>
+      </section>
+    </aside>
+  </div>
+
+  <footer id="chronicle"><span id="chronicle-text">The keepers raise their first poles above the fen.</span></footer>
+</div>
+<script type="module" src="./src/boot.js"></script>
+</body>
+</html>

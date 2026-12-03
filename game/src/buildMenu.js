@@ -1,12 +1,12 @@
-// Fenkeep — the build menu and construction sites.
+// Fenkeep — stakes, ghosts, and the price of a roof.
 //
-// Choosing a building shows its ghost on the hovered plot, tinted by
-// whether the plot can take it and how many Wetmoon rises the finished
-// building would survive there. placeBuilding is the one real placement
-// API: the player's clicks and the shot director's compositions both go
-// through it, so a screenshot can never show a hamlet the game itself
-// could not build. A site's cost is paid by hauling — keepers fetch each
-// piece out of stock, so building takes hands and time, not just goods.
+// Placement is a promise the keepers then pay off by hand: a site
+// costs nothing the moment it is staked, and every plank of its price
+// arrives on a keeper's back out of the stockpile. The ghost under the
+// cursor answers the only question that matters on a flooding map —
+// how many Wetmoon rises would this building survive on this plot —
+// and the menu rows say the same in words: cost, stilt height, and
+// what is missing when the stores run short.
 
 import { BUILDINGS, BUILD_ORDER, canAfford, missingText, costText, risesLeft } from './buildingCatalog.js';
 import { canBuildAt, plotElevation, tileAt } from './settlementMap.js';
@@ -20,7 +20,8 @@ export function createBuilding(state, type, x, y, built = false) {
   const building = {
     id: nextBuildingId++,
     type,
-    x, y,
+    x,
+    y,
     w: def.w,
     h: def.h,
     elevation: plotElevation(state.map, x, y, def.w, def.h),
@@ -29,9 +30,9 @@ export function createBuilding(state, type, x, y, built = false) {
     materialsNeeded: built ? {} : { ...def.cost },
     delivered: {},
     inTransit: {},
-    // tended is the building's switch: on means it burns, lights or
-    // converts. The rack starts off so the first reeds can become a
-    // smokehouse instead of vanishing into thatch.
+    // The rack starts switched off: the first reeds a new hamlet cuts
+    // should be able to become a smokehouse instead of vanishing into
+    // thatch before the player has chosen anything.
     tended: type !== 'rack',
     tenderId: null,
     lit: false,
@@ -50,38 +51,29 @@ export function createBuilding(state, type, x, y, built = false) {
   return building;
 }
 
+export function placementValid(state, type, x, y) {
+  const def = BUILDINGS[type];
+  if (!def) return false;
+  return canBuildAt(state.map, x, y, def.w, def.h);
+}
+
 export function placeBuilding(state, type, x, y) {
   const def = BUILDINGS[type];
-  if (!def) return null;
-  if (!canBuildAt(state.map, x, y, def.w, def.h)) return null;
-  if (!canAfford(state.stocks, def)) return null;
+  if (!def || !placementValid(state, type, x, y)) return null;
   const site = createBuilding(state, type, x, y, false);
-  site.materialsNeeded = { ...def.cost };
   say(state, `Stakes go in for a ${def.name.toLowerCase()}.`);
   bleep('click');
   return site;
 }
 
-// Direct placement for the starting hamlet and shot composition: the same
-// building record, already standing, no cost paid.
 export function placeStanding(state, type, x, y) {
   return createBuilding(state, type, x, y, true);
 }
 
-export function placementValid(state, type, x, y) {
-  const def = BUILDINGS[type];
-  if (!def) return false;
-  return canBuildAt(state.map, x, y, def.w, def.h) && canAfford(state.stocks, def);
-}
-
-// How the ghost should be judged on a hovered plot: rises the finished
-// building would survive there (it sags on the rise past its safe level
-// and sinks on the next, so risesLeft counts both).
 export function ghostRisesLeft(state, type, x, y) {
   const def = BUILDINGS[type];
-  if (!def) return 0;
-  const probe = { type, elevation: plotElevation(state.map, x, y, def.w, def.h) };
-  return risesLeft(probe, state.map.waterLevel);
+  const elevation = plotElevation(state.map, x, y, def.w, def.h);
+  return risesLeft({ elevation, type }, state.map.waterLevel);
 }
 
 export function buildMenuRows(state) {
@@ -94,7 +86,6 @@ export function buildMenuRows(state) {
       icon: def.icon,
       color: def.color,
       cost: costText(def),
-      blurb: def.blurb,
       stiltText: `stilts +${def.stiltBonus}`,
       locked: !afford,
       lockText: afford ? '' : missingText(state.stocks, def),
@@ -104,7 +95,7 @@ export function buildMenuRows(state) {
 }
 
 export function toggleBuildMenu(state, force = null) {
-  state.ui.buildOpen = force !== null ? force : !state.ui.buildOpen;
+  state.ui.buildOpen = force === null ? !state.ui.buildOpen : force;
   if (!state.ui.buildOpen) state.ui.chosenBuilding = null;
   return state.ui.buildOpen;
 }

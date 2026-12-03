@@ -158,8 +158,12 @@ function paintLantern(ctx, px, py, b, animT) {
   box(ctx, px + 5, py + 3, 6, 7, P.ink);
   if (b.lit) {
     const flick = Math.sin(animT * 9 + px) > -0.4 ? 1 : 0;
+    ctx.globalAlpha = 0.35;
+    box(ctx, px + 3, py + 2, 10, 9, P.lanternBright);
+    ctx.globalAlpha = 1;
     box(ctx, px + 6, py + 4 + flick, 4, 5, P.lantern);
     box(ctx, px + 7, py + 5 + flick, 2, 3, P.lanternBright);
+    box(ctx, px + 7, py + 3 + flick, 2, 1, '#fff3c4');
   } else {
     box(ctx, px + 6, py + 4, 4, 5, '#4a4238');
   }
@@ -263,6 +267,9 @@ export function drawBuilding(ctx, building, px, py, animT, stage = 'sound') {
   stilts(ctx, px, py, w, drop);
   const paint = PAINTERS[building.type] ?? paintCot;
   paint(ctx, px, py + drop, building, animT);
+  if (building.cycleActive) {
+    drawProgressArc(ctx, px + w - 4, py + drop + 4, building.progress ?? 0);
+  }
   if (sagging) {
     cracks(ctx, px, py + drop);
     ctx.globalAlpha = 0.35;
@@ -316,6 +323,16 @@ export function drawKeeper(ctx, keeper, px, py, animT) {
   const bob = keeper.state === 'walking' ? Math.abs(Math.sin(keeper.walkPhase * 6)) * 1.5 : 0;
   const top = py - bob;
   box(ctx, px - 3, py + 8, 7, 2, 'rgba(0,0,0,0.25)');
+  if (keeper.state === 'working') {
+    // A lantern-gold ring at the feet of anyone mid-job, so work in
+    // progress reads at thumbnail size.
+    const pulse = 0.55 + Math.sin(animT * 5 + px) * 0.2;
+    ctx.strokeStyle = `rgba(245,154,60,${pulse.toFixed(2)})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(px, py + 9, 6, 2.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   box(ctx, px - 2, top + 4, 5, 5, keeper.color);
   frame(ctx, px - 2, top + 4, 5, 5);
   box(ctx, px - 2, top, 5, 4, keeper.skin);

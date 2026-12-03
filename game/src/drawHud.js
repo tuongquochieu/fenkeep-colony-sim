@@ -9,7 +9,7 @@
 // arrives — the crisis is forecast, never a surprise.
 
 import { RESOURCE_DEFS, CONFIG } from './worldSeed.js';
-import { dayReadout, daysUntilWetmoon, forecastText } from './dayClock.js';
+import { dayReadout, daysUntilWetmoon, forecastText, wetmoonOnDay } from './dayClock.js';
 import { buildMenuRows } from './buildMenu.js';
 import { BUILDINGS, risesLeft } from './buildingCatalog.js';
 import { RECIPES } from './productionChains.js';
@@ -92,20 +92,26 @@ function syncForecast(state) {
   const until = daysUntilWetmoon(state.clock.day);
   const strip = el('forecast-strip');
   strip.textContent = forecastText(state, atRisk.length);
-  strip.classList.toggle('urgent', until <= 2);
-  strip.classList.toggle('danger', until <= 2 && atRisk.length > 0);
+  const pressing = wetmoonOnDay(state.clock.day) || until <= 2;
+  strip.classList.toggle('urgent', pressing);
+  strip.classList.toggle('danger', pressing && atRisk.length > 0);
   state.ui.wetmoonTomorrow = until === 1;
 
   const body = el('forecast-body');
   if (atRisk.length === 0) {
     body.textContent = `Every plot clears the water at +${state.map.waterLevel + 1}. Low ground floods first — the damp edge shows where.`;
   } else {
+    // Name at most two plots, then count the rest: a forecast that
+    // overflows its panel warns nobody.
     const names = atRisk.map((b) => {
       const stage = deteriorationStage(state, b);
       const fate = stage === 'sagging' ? 'sinks' : 'sags';
       return `${plotName(b)} ${fate} at the next rise`;
     });
-    body.textContent = `${names.join('; ')}. Tall stilts and high plots survive; cots stand tallest.`;
+    const shown = names.slice(0, 2);
+    const extra = names.length - shown.length;
+    const tail = extra > 0 ? `; +${extra} more plot${extra === 1 ? '' : 's'} at risk` : '';
+    body.textContent = `${shown.join('; ')}${tail}. Tall stilts and high plots survive; cots stand tallest.`;
   }
 }
 
@@ -147,8 +153,14 @@ export function syncHud(state) {
 
   const housed = state.keepers.filter((k) => k.housed && !k.gone).length;
   const alive = state.keepers.filter((k) => !k.gone).length;
+  const rack = state.buildings.find((b) => b.type === 'rack');
+  const smoke = state.buildings.find((b) => b.type === 'smokehouse');
+  const turning = [
+    rack?.cycleActive ? 'Rack weaving' : null,
+    smoke?.cycleActive ? 'smokehouse smoking' : null,
+  ].filter(Boolean).join(' · ');
   el('objective-text').textContent =
-    `Survive to Day 30. ${housed} of ${alive} keepers housed. Water at +${state.map.waterLevel}; the next rise takes every sagging plot.`;
+    `Survive to Day 30. ${housed} of ${alive} keepers housed. Water at +${state.map.waterLevel}; the next rise takes every sagging plot.${turning ? ` ${turning}.` : ''}`;
 
   syncBuildMenu(state);
   syncKeeperCard(state);
@@ -192,7 +204,7 @@ function syncBuildMenu(state) {
   }
   const chosen = rows.find((r) => r.chosen);
   el('build-hint').textContent = chosen
-    ? `${chosen.name}: ${chosen.blurb} Hover a plot — the ghost says how many rises it survives there.`
+    ? `${chosen.name}: ${BUILDINGS[chosen.id].blurb} Hover a plot — the ghost says how many rises it survives there.`
     : 'Pick a building, then click a plot. Keepers haul and hammer it up.';
 }
 

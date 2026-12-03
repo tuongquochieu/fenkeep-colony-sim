@@ -74,25 +74,29 @@ export function wetmoonOnDay(day) {
 export function forecastText(state, atRisk) {
   const until = daysUntilWetmoon(state.clock.day);
   const w = state.map.waterLevel;
-  const when = until === 1 ? 'WETMOON TOMORROW' : `WETMOON IN ${until} DAYS`;
+  const when = wetmoonOnDay(state.clock.day)
+    ? 'WETMOON TODAY'
+    : until === 1 ? 'WETMOON TOMORROW' : `WETMOON IN ${until} DAYS`;
   const risk = atRisk > 0 ? ` · ${atRisk} PLOT${atRisk === 1 ? '' : 'S'} AT RISK` : '';
   return `${when} · WATER +${w} → +${w + 1}${risk}`;
 }
 
 export function dayReadout(state) {
-  const { day } = state.clock;
+  const { day, phase } = state.clock;
   const w = state.map.waterLevel;
   const until = daysUntilWetmoon(day);
-  const when = until === 1 ? 'WETMOON TOMORROW' : `WETMOON IN ${until} DAYS`;
-  return `DAY ${day} · ${when} · WATER +${w}`;
+  const when = wetmoonOnDay(day)
+    ? 'WETMOON TODAY'
+    : until === 1 ? 'WETMOON TOMORROW' : `WETMOON IN ${until} DAYS`;
+  return `DAY ${day} · ${phase.toUpperCase()} · ${when} · WATER +${w}`;
 }
 
 // Sky tint per phase: an [r,g,b,alpha] wash the renderer lays over the map.
 export function skyTint(phase) {
   switch (phase) {
-    case 'dawn': return [232, 176, 106, 0.16];
-    case 'dusk': return [58, 44, 92, 0.34];
-    case 'night': return [10, 18, 44, 0.46];
+    case 'dawn': return [232, 176, 106, 0.14];
+    case 'dusk': return [58, 44, 92, 0.24];
+    case 'night': return [10, 18, 44, 0.36];
     default: return [0, 0, 0, 0];
   }
 }

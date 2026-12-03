@@ -110,7 +110,7 @@ html, body {
   border-color: var(--danger);
 }
 
-#forecast-body { font-size: 11px; line-height: 1.35; margin: 0; }
+#forecast-body { font-size: 10px; line-height: 1.3; margin: 0; }
 
 /* ---------- stage ---------- */
 #stage-row {
@@ -210,8 +210,8 @@ html, body {
 /* roster */
 .keeper-row {
   display: flex; align-items: center; gap: 7px;
-  padding: 1px 4px;
-  font-size: 11px;
+  padding: 0 4px;
+  font-size: 10px;
   cursor: pointer;
   border: 2px solid transparent;
 }
@@ -220,9 +220,9 @@ html, body {
 .keeper-row.gone { opacity: 0.45; }
 .keeper-dot { width: 10px; height: 10px; border: 2px solid var(--ink); flex: 0 0 auto; }
 .keeper-name { font-weight: 900; letter-spacing: 1px; }
-.keeper-job { flex: 1; text-align: right; font-size: 11px; }
+.keeper-job { flex: 1; text-align: right; font-size: 10px; }
 
-#objective-text { font-size: 11px; line-height: 1.35; margin: 0; }
+#objective-text { font-size: 10px; line-height: 1.3; margin: 0; }
 
 /* ---------- overlays on the map ---------- */
 #build-menu {
@@ -234,7 +234,7 @@ html, body {
   z-index: 5;
   padding: 6px 8px;
 }
-#build-menu h2 { font-size: 13px; margin-bottom: 4px; }
+#build-menu h2 { font-size: 14px; margin-bottom: 4px; }
 #build-list {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
@@ -255,49 +255,61 @@ html, body {
 .build-row.chosen { background: var(--lantern); color: #fff7e8; }
 .build-row.locked { opacity: 0.62; cursor: not-allowed; }
 .build-icon {
-  width: 19px; height: 19px; flex: 0 0 auto;
+  width: 23px; height: 23px; flex: 0 0 auto;
   border: 2px solid var(--ink);
   display: flex; align-items: center; justify-content: center;
-  font-weight: 900; font-size: 11px; color: #fff7e8;
+  font-weight: 900; font-size: 13px; color: #fff7e8;
 }
 .build-main { flex: 1; }
-.build-name { font-weight: 900; font-size: 11px; letter-spacing: 0.3px; }
-.build-cost { font-size: 10px; }
-.build-lock { font-size: 10px; font-weight: 900; color: var(--danger); }
+.build-name { font-weight: 900; font-size: 13px; letter-spacing: 0.3px; }
+.build-cost { font-size: 12px; }
+.build-lock { font-size: 11px; font-weight: 900; color: var(--danger); }
 .build-row.chosen .build-lock { color: #ffe1b0; }
-#build-hint { font-size: 11px; margin: 5px 0 0 0; line-height: 1.3; }
+#build-hint { font-size: 12px; margin: 5px 0 0 0; line-height: 1.3; }
 
 #chains-panel {
   position: absolute;
-  top: 10px;
-  left: 10px;
-  width: 254px;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(97%, 900px);
   z-index: 5;
+  padding: 6px 10px;
+}
+#chains-panel h2 { font-size: 13px; margin-bottom: 2px; }
+#chains-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 18px;
 }
 .chain-line {
   display: flex; align-items: center; gap: 5px; flex-wrap: nowrap;
-  margin: 7px 0;
-  font-size: 12px; font-weight: 700;
+  margin: 3px 0;
+  font-size: 13px; font-weight: 700;
 }
 .chain-chip {
   border: 2px solid var(--ink);
-  padding: 3px 5px;
+  padding: 3px 6px;
   font-weight: 900;
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   background: #f0e5cb;
 }
 .chain-arrow { font-weight: 900; color: var(--timber-dark); }
-.chain-note { font-size: 11px; line-height: 1.35; margin: 2px 0 8px 0; }
-.chain-fork { border-top: 2px dashed var(--timber); padding-top: 6px; }
+.chain-note { font-size: 11px; line-height: 1.3; margin: 1px 0; flex-basis: 100%; }
+.chain-fork { display: contents; }
 
 #keeper-card {
   position: absolute;
   left: 10px;
   bottom: 10px;
-  width: 232px;
-  z-index: 5;
+  width: 244px;
+  z-index: 6;
 }
+/* While the build menu is open the card rides above it, never under it. */
+#stage:has(#build-menu:not(.hidden)) #keeper-card { bottom: 132px; }
+#stage:has(#chains-panel:not(.hidden)) #keeper-card { bottom: 118px; }
 #keeper-card p { margin: 2px 0; font-size: 12px; line-height: 1.35; }
 
 #intro-banner {

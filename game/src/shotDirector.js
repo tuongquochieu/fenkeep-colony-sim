@@ -1,15 +1,18 @@
 // Fenkeep — staging the four screenshots.
 //
-// Each shot composes the same hamlet at a different hour of its life:
-// the cover at dawn on day 12 with every chain turning and the Wetmoon
-// due tomorrow, the chains shot deep in the third week with the water
-// already up twice and three plots at risk, the orders shot with the
-// build menu open, a smokehouse ghost on high ground and a cot half
-// hammered, and the storm shot on Wetmoon day itself — water at +3, one
-// lantern post gone under, lamps lit, nobody stopped working. Scenes
-// are built from the game's own verbs — standing buildings, real
-// designations, real water rises — then frozen, so what the camera
-// sees is what play produces.
+// Each shot composes the same grown hamlet at a different hour of its
+// life: the cover at dusk on day 18 with lanterns lit, both chains
+// turning, the water already up twice and five plots flagged, the
+// chains shot deep in the third week with the economy panel open, the
+// orders shot on day 11 with the build menu open over a hamlet that
+// has visibly grown, a smokehouse ghost on high ground and a cot half
+// hammered, and the storm shot on Wetmoon day itself — water at +3,
+// rain on the roofs, three plots gone under, lamps lit, nobody
+// stopped working. Scenes are built from the game's own verbs —
+// standing buildings, real designations, real water rises — then
+// frozen, so what the camera sees is what play produces. Keepers are
+// staged in the open lanes (the south boardwalk, the east spur, the
+// west shore) so their name plates sit over ground, never over roofs.
 
 import { placeStanding, placeBuilding } from './buildMenu.js';
 import { orderKeeper, designateHarvest, say } from './haulJobs.js';
@@ -17,6 +20,7 @@ import { riseWater } from './waterline.js';
 import { assignHousing } from './colonistRoster.js';
 import { fastForward } from './simulation.js';
 import { findPath } from './pathfind.js';
+import { tileAt } from './settlementMap.js';
 
 function keeperNamed(state, name) {
   return state.keepers.find((k) => k.name === name);
@@ -76,6 +80,16 @@ function setCycle(state, type, progress) {
   b.progress = progress;
 }
 
+// Switch on one named building's cycle — with two racks standing, the
+// cover wants both looms turning at different points in the weave.
+function setCycleAt(state, type, x, y, progress) {
+  const b = state.buildings.find((bb) => bb.type === type && bb.x === x && bb.y === y);
+  if (!b) return;
+  b.tended = true;
+  b.cycleActive = true;
+  b.progress = progress;
+}
+
 function lightAll(state) {
   for (const b of state.buildings) {
     if (b.type === 'hearth' || (b.type === 'lantern' && b.state !== 'sunk')) b.lit = true;
@@ -87,9 +101,57 @@ function lightAll(state) {
 function growHamlet(state) {
   placeStanding(state, 'smokehouse', 13, 7);
   placeStanding(state, 'cot', 13, 3);
-  placeStanding(state, 'lantern', 16, 6);
+  placeStanding(state, 'lantern', 18, 5);
   placeStanding(state, 'lantern', 7, 5);
   assignHousing(state);
+}
+
+// The second building wave: a second reed rack mid-plateau, two more
+// stilt cots, a peat rick on the low south-east plot and lanterns on
+// the south lane and the east spur. The low rick and the shore lantern
+// are the plots the water takes first — the crisis the shots stage.
+function growDense(state) {
+  placeStanding(state, 'rack', 9, 5);
+  placeStanding(state, 'cot', 6, 8);
+  placeStanding(state, 'cot', 13, 5);
+  placeStanding(state, 'rick', 13, 9);
+  placeStanding(state, 'rick', 17, 3);
+  placeStanding(state, 'lantern', 5, 10);
+  placeStanding(state, 'lantern', 15, 9);
+  assignHousing(state);
+}
+
+// Boardwalk the hamlet's working lanes: the south lane the keepers
+// haul along, the east spur to the peat bogs, and the short link down
+// from the smokehouse. Planks read as lived-in ground and give the
+// staged keepers open lanes to stand in.
+function paveYard(state) {
+  const pave = (x, y) => {
+    const t = tileAt(state.map, x, y);
+    if (t && t.kind === 'ground') t.walkway = true;
+  };
+  for (let x = 5; x <= 15; x++) pave(x, 10);
+  for (let y = 5; y <= 9; y++) pave(15, y);
+  for (let x = 13; x <= 15; x++) pave(x, 6);
+  for (let y = 8; y <= 10; y++) pave(12, y);
+}
+
+// Harvest flags across the working map: both peat bogs, two reed beds
+// on the south shore, and a fishing spot — work designated everywhere
+// the eye lands, not one flag in a corner.
+function plantFlagsMore(state) {
+  const spots = [
+    tileOfKind(state, 'peat', 20, 3),
+    tileOfKind(state, 'peat', 21, 8),
+    tileOfKind(state, 'reed', 4, 11),
+    tileOfKind(state, 'reed', 10, 11),
+  ];
+  for (const t of spots) {
+    if (t) designateHarvest(state, t.x, t.y);
+  }
+  const spot = state.map.fishingSpots?.[2] ?? state.map.fishingSpots?.[0];
+  if (spot) designateHarvest(state, spot.x, spot.y);
+  return { peat: spots[0] ?? null, reed: spots[2] ?? null, spot };
 }
 
 function plantFlags(state) {
@@ -104,28 +166,34 @@ function plantFlags(state) {
 
 function composeCover(state) {
   growHamlet(state);
+  growDense(state);
+  paveYard(state);
   riseWater(state, (t) => say(state, t));
-  setClock(state, 12, 0.06, 'dawn');
-  setStocks(state, { peat: 24, reeds: 18, thatch: 9, fish: 8, rations: 30 });
-  state.meters.warmth = 18;
-  state.meters.light = 14;
+  riseWater(state, (t) => say(state, t));
+  setClock(state, 18, 0.64, 'dusk');
+  setStocks(state, { peat: 26, reeds: 20, thatch: 11, fish: 9, rations: 34 });
+  state.meters.warmth = 17;
+  state.meters.light = 16;
   lightAll(state);
-  setCycle(state, 'rack', 0.55);
-  setCycle(state, 'smokehouse', 0.35);
+  setCycle(state, 'rack', 0.62);
+  setCycleAt(state, 'rack', 9, 5, 0.34);
+  setCycle(state, 'smokehouse', 0.48);
   state.ui.chainStrip = true;
-  const { peat } = plantFlags(state);
-  if (peat) stage(state, 'BRAM', 18, 9, 'HAULING PEAT', 'peat');
-  stage(state, 'NESSA', 3, 7, 'FISHING');
+  plantFlagsMore(state);
+  stage(state, 'BRAM', 17, 9, 'HAULING PEAT', 'peat');
+  stage(state, 'NESSA', 4, 9, 'FISHING');
   stage(state, 'ODO', 8, 10, 'HAULING THATCH', 'thatch');
-  stage(state, 'MIRA', 13, 10, 'SMOKING');
-  stage(state, 'SELA', 6, 5, 'WEAVING');
-  stage(state, 'TOVIN', 3, 11, 'CUTTING REEDS');
-  say(state, 'Dawn on day 12. Stores full, both chains turning, and the Wetmoon comes tomorrow.');
+  stage(state, 'MIRA', 12, 9, 'SMOKING', 'fish');
+  stage(state, 'SELA', 5, 6, 'WEAVING', 'reeds');
+  stage(state, 'TOVIN', 3, 11, 'CUTTING REEDS', 'reeds');
+  say(state, 'Dusk on day 18. Lanterns lit, both chains turning, and the Wetmoon comes tomorrow.');
   freeze(state);
 }
 
 function composeChains(state) {
   growHamlet(state);
+  growDense(state);
+  paveYard(state);
   riseWater(state, (t) => say(state, t));
   riseWater(state, (t) => say(state, t));
   setClock(state, 17, 0.3, 'day');
@@ -133,25 +201,33 @@ function composeChains(state) {
   state.meters.warmth = 15;
   lightAll(state);
   setCycle(state, 'rack', 0.7);
-  setCycle(state, 'smokehouse', 0.45);
+  setCycleAt(state, 'rack', 9, 5, 0.45);
+  setCycle(state, 'smokehouse', 0.5);
   state.ui.chainsOpen = true;
   state.ui.chainStrip = true;
-  const { peat } = plantFlags(state);
-  if (peat) stage(state, 'BRAM', 18, 8, 'CUTTING PEAT');
-  stage(state, 'SELA', 6, 5, 'WEAVING');
-  stage(state, 'MIRA', 15, 10, 'SMOKING');
-  stage(state, 'NESSA', 10, 9, 'HAULING FISH', 'fish');
-  stage(state, 'ODO', 10, 5, 'STOKING');
-  stage(state, 'TOVIN', 3, 9, 'CUTTING REEDS');
+  plantFlagsMore(state);
+  stage(state, 'BRAM', 17, 8, 'CUTTING PEAT');
+  stage(state, 'SELA', 5, 6, 'WEAVING', 'reeds');
+  stage(state, 'MIRA', 16, 7, 'SMOKING', 'fish');
+  stage(state, 'NESSA', 3, 9, 'HAULING FISH', 'fish');
+  stage(state, 'ODO', 11, 9, 'STOKING', 'peat');
+  stage(state, 'TOVIN', 9, 10, 'CUTTING REEDS');
   say(state, 'Peat to the hearth, reeds to the rack, fish to the smoke. Every mouth fed.');
   freeze(state);
 }
 
 function composeOrders(state) {
-  setClock(state, 5, 0.32, 'day');
-  setStocks(state, { peat: 9, reeds: 12, thatch: 6, fish: 2, rations: 12 });
-  plantFlags(state);
-  const site = placeBuilding(state, 'cot', 13, 7);
+  growHamlet(state);
+  growDense(state);
+  paveYard(state);
+  riseWater(state, (t) => say(state, t));
+  setClock(state, 11, 0.32, 'day');
+  setStocks(state, { peat: 14, reeds: 16, thatch: 8, fish: 3, rations: 18 });
+  state.meters.warmth = 15;
+  lightAll(state);
+  setCycle(state, 'rack', 0.5);
+  plantFlagsMore(state);
+  const site = placeBuilding(state, 'cot', 9, 9);
   if (site) {
     site.progress = 0.55;
     site.delivered = { thatch: 2 };
@@ -159,21 +235,22 @@ function composeOrders(state) {
   }
   state.ui.buildOpen = true;
   state.ui.chosenBuilding = 'smokehouse';
-  state.ui.hoverTile = { x: 11, y: 5 };
+  state.ui.hoverTile = { x: 15, y: 3 };
   state.ui.selectedKeeperId = null;
-  const { peat } = plantFlags(state);
-  if (peat) stage(state, 'BRAM', peat.x, peat.y, 'CUTTING PEAT');
-  stage(state, 'ODO', 13, 10, 'HAMMERING');
-  stage(state, 'SELA', 6, 5, 'WEAVING');
-  stage(state, 'MIRA', 10, 9, 'HAULING FISH', 'fish');
-  stage(state, 'NESSA', 3, 7, 'FISHING');
-  stage(state, 'TOVIN', 2, 9, 'CUTTING REEDS');
-  say(state, 'A cot half hammered, and the smokehouse ghost already counting its rises.');
+  stage(state, 'BRAM', 18, 4, 'CUTTING PEAT');
+  stage(state, 'ODO', 8, 10, 'HAMMERING');
+  stage(state, 'SELA', 5, 6, 'WEAVING', 'reeds');
+  stage(state, 'MIRA', 15, 10, 'HAULING FISH', 'fish');
+  stage(state, 'NESSA', 3, 9, 'FISHING');
+  stage(state, 'TOVIN', 11, 10, 'CUTTING REEDS');
+  say(state, 'Day 11 and the hamlet has grown. A cot half hammered, and the ghost counts its rises.');
   freeze(state);
 }
 
 function composeStorm(state) {
   growHamlet(state);
+  growDense(state);
+  paveYard(state);
   riseWater(state, (t) => say(state, t));
   riseWater(state, (t) => say(state, t));
   riseWater(state, (t) => say(state, t));
@@ -183,14 +260,17 @@ function composeStorm(state) {
   state.meters.light = 12;
   lightAll(state);
   setCycle(state, 'rack', 0.4);
-  const { peat } = plantFlags(state);
-  if (peat) stage(state, 'BRAM', 12, 9, 'HAULING PEAT', 'peat');
-  stage(state, 'NESSA', 2, 6, 'FISHING');
-  stage(state, 'TOVIN', 3, 11, 'CUTTING REEDS');
-  stage(state, 'SELA', 4, 8, 'WEAVING');
-  stage(state, 'MIRA', 11, 5, 'STOKING');
-  stage(state, 'ODO', 18, 9, 'HAULING THATCH', 'thatch');
-  say(state, 'Wetmoon day. Water at the door, lamps lit, and nobody stops working.');
+  setCycle(state, 'smokehouse', 0.25);
+  state.ui.chainStrip = true;
+  state.ui.rain = true;
+  plantFlagsMore(state);
+  stage(state, 'BRAM', 17, 10, 'HAULING PEAT', 'peat');
+  stage(state, 'NESSA', 3, 9, 'FISHING');
+  stage(state, 'TOVIN', 3, 11, 'CUTTING REEDS', 'reeds');
+  stage(state, 'SELA', 8, 9, 'WEAVING', 'reeds');
+  stage(state, 'MIRA', 8, 10, 'STOKING');
+  stage(state, 'ODO', 14, 11, 'HAULING THATCH', 'thatch');
+  say(state, 'Wetmoon day. Rain on the roofs, water at the door, and nobody stops working.');
   freeze(state);
 }
 

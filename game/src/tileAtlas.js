@@ -32,8 +32,10 @@ function stilts(ctx, px, py, w, drop) {
 }
 
 function waterStain(ctx, px, py, w) {
-  box(ctx, px + 1, py + 26, w - 2, 3, P.water);
-  box(ctx, px + 1, py + 25, w - 2, 1, P.waterLight);
+  box(ctx, px + 1, py + 24, w - 2, 5, P.water);
+  box(ctx, px + 1, py + 23, w - 2, 1, P.waterLight);
+  box(ctx, px + 3, py + 27, 5, 1, P.waterFoam);
+  box(ctx, px + w - 9, py + 26, 5, 1, P.waterFoam);
 }
 
 function cracks(ctx, px, py) {
@@ -272,9 +274,11 @@ export function drawBuilding(ctx, building, px, py, animT, stage = 'sound') {
   }
   if (sagging) {
     cracks(ctx, px, py + drop);
-    ctx.globalAlpha = 0.35;
-    box(ctx, px + 2, py + 19 + drop, w - 4, 3, P.water);
+    ctx.globalAlpha = 0.5;
+    box(ctx, px + 2, py + 18 + drop, w - 4, 5, P.water);
     ctx.globalAlpha = 1;
+    box(ctx, px + 4, py + 24 + drop, 6, 1, P.waterFoam);
+    box(ctx, px + w - 11, py + 23 + drop, 6, 1, P.waterFoam);
   } else if (stage === 'low') {
     waterStain(ctx, px, py, w);
   }
@@ -291,6 +295,97 @@ export function drawProgressArc(ctx, cx, cy, progress) {
   ctx.beginPath();
   ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
   ctx.stroke();
+}
+
+// ---- yard props ----------------------------------------------------------
+//
+// The clutter of a working hamlet, drawn at each building's feet: thatch
+// bundles by the rack, peat stacks by the rick and hearth, fish crates
+// and ration sacks by the smokehouse, a barrel by each cot. Pile counts
+// derive from the building id, so every seed grows the same yard and a
+// screenshot never depends on a coin flip. Props hug the footprint's
+// south corners so the cycle bar across the middle stays readable.
+
+function thatchBundle(ctx, x, y) {
+  box(ctx, x, y, 6, 4, P.thatch);
+  frame(ctx, x, y, 6, 4);
+  box(ctx, x + 2, y, 1, 4, P.thatchDark);
+}
+
+function peatStack(ctx, x, y, rows) {
+  for (let r = 0; r < rows; r++) {
+    box(ctx, x + (r % 2) * 2, y - r * 3, 7, 3, P.peat);
+    frame(ctx, x + (r % 2) * 2, y - r * 3, 7, 3);
+  }
+}
+
+function reedSheaf(ctx, x, y) {
+  box(ctx, x, y, 1, 7, P.reed);
+  box(ctx, x + 2, y - 1, 1, 8, P.reedDark);
+  box(ctx, x + 4, y, 1, 7, P.reed);
+  box(ctx, x + 2, y - 2, 1, 2, P.reedGold);
+  box(ctx, x, y + 4, 5, 1, P.thatchDark);
+}
+
+function fishCrate(ctx, x, y) {
+  box(ctx, x, y, 8, 5, P.timber);
+  frame(ctx, x, y, 8, 5);
+  box(ctx, x + 1, y + 1, 4, 2, P.waterFoam);
+  box(ctx, x + 5, y + 2, 2, 2, P.waterLight);
+}
+
+function rationSack(ctx, x, y) {
+  box(ctx, x, y, 5, 6, P.paper);
+  frame(ctx, x, y, 5, 6);
+  box(ctx, x + 1, y + 2, 3, 2, P.lantern);
+}
+
+function logPile(ctx, x, y) {
+  box(ctx, x, y + 3, 9, 2, P.timberDark);
+  box(ctx, x + 1, y + 1, 8, 2, P.timber);
+  box(ctx, x + 8, y + 1, 2, 2, P.reedGold);
+}
+
+function barrel(ctx, x, y) {
+  box(ctx, x, y, 5, 7, P.timberDark);
+  frame(ctx, x, y, 5, 7);
+  box(ctx, x, y + 2, 5, 1, P.ink);
+  box(ctx, x + 1, y + 1, 3, 1, P.waterLight);
+}
+
+export function drawYardProps(ctx, building, px, py) {
+  if (building.state === 'sunk' || building.state === 'site') return;
+  const w = building.w * 16;
+  const groundY = py + 28;
+  const piles = 2 + (building.id % 3);
+  switch (building.type) {
+    case 'rack':
+      for (let i = 0; i < piles; i++) thatchBundle(ctx, px + 1 + i * 2, groundY - 4 - (i % 2) * 3);
+      reedSheaf(ctx, px + w - 7, groundY - 7);
+      break;
+    case 'rick':
+      peatStack(ctx, px + 1, groundY - 3, piles);
+      peatStack(ctx, px + w - 10, groundY - 3, 2);
+      break;
+    case 'smokehouse':
+      fishCrate(ctx, px + 1, groundY - 5);
+      rationSack(ctx, px + w - 7, groundY - 6);
+      if (piles > 2) fishCrate(ctx, px + w - 16, groundY - 5);
+      break;
+    case 'hearth':
+      peatStack(ctx, px + 1, groundY - 3, piles);
+      logPile(ctx, px + w - 11, groundY - 5);
+      break;
+    case 'cot':
+      barrel(ctx, px + 1, groundY - 7);
+      reedSheaf(ctx, px + w - 7, groundY - 7);
+      break;
+    case 'lantern':
+      peatStack(ctx, px + 9, groundY - 3, 2);
+      break;
+    default:
+      break;
+  }
 }
 
 // ---- icons and keepers ---------------------------------------------------

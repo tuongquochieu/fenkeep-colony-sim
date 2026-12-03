@@ -95,7 +95,7 @@ export function dayReadout(state) {
 export function skyTint(phase) {
   switch (phase) {
     case 'dawn': return [232, 176, 106, 0.14];
-    case 'dusk': return [58, 44, 92, 0.24];
+    case 'dusk': return [50, 34, 86, 0.31];
     case 'night': return [10, 18, 44, 0.36];
     default: return [0, 0, 0, 0];
   }

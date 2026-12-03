@@ -1,6 +1,9 @@
-// Fenkeep sound: tiny WebAudio bleeps synthesized in code — a deposit thunk,
-// a build knock, a chime when a chain completes, a low splash for the
-// Wetmoon. No audio files; the context wakes on the first click.
+// Fenkeep — sound.
+//
+// Tiny WebAudio bleeps synthesized in code: a deposit thunk, a build
+// knock, a chime when a chain completes, a low splash for the Wetmoon.
+// No audio files anywhere; the context wakes on the first click, and M
+// (or the SND button) silences it.
 
 let ctx = null;
 let muted = false;

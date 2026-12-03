@@ -1,6 +1,10 @@
-// Fenkeep world seed: the deterministic random source and the shared tuning
-// numbers every other module reads. One mulberry32 stream per game, seeded
-// from the ?seed= query, so a shot scene and a playtest replay identically.
+// Fenkeep — world seed and shared tuning.
+//
+// Everything random in the marsh flows from one mulberry32 stream created
+// here, so a given ?seed= always grows the same fen: the screenshot scenes
+// and the scripted playtest replay the identical world the player gets.
+// This module also owns the numbers every other module reads (map size,
+// day length, burn rates) and the flat palette the whole game is drawn in.
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -48,6 +52,9 @@ export const CONFIG = {
   nightLightFloor: 6,
 };
 
+// Flat fills only, three-to-four tone ramps, no gradients: the contact
+// sheet shrinks every frame to a thumbnail and JPEG mud eats detail, so
+// each system gets one loud colour and a hard 1px outline.
 export const PALETTE = {
   peat: '#1c1612',
   peatLight: '#3a2c20',

@@ -1,13 +1,15 @@
-// Fenkeep hand-in program (Node 22, standard library only). The game is
-// this directory's game/ folder: plain static files a desktop browser loads
-// offline. This program copies game/ and screenshots/ to the output
-// directory and writes dossier.json — the summary the judge reads — with
-// the vendored make.fun library.
+// Fenkeep — hand-in program (Node 22, standard library only).
+//
+// The game is this directory's game/ folder: plain static files a desktop
+// browser loads offline, no build step. This program copies game/ and
+// screenshots/ into the output directory and writes dossier.json — the
+// summary the judge reads — with the vendored make.fun library.
 //
 // Fenkeep is a colony sim about a stilt hamlet in a breathing marsh: six
 // named keepers cut peat, weave thatch and smoke fish while the Wetmoon
-// lifts the water one tile every six days. Peat is the only fuel and three
-// buildings want it at once.
+// lifts the water one tile every six days. Peat is the only fuel and
+// three buildings want it at once; the forecast strip counts down to
+// each rise and names the plots it will take.
 //
 // Run locally:  node serve.ts        (then open http://localhost:8080)
 // Hand in:      mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts

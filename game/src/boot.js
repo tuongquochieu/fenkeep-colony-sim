@@ -1,7 +1,9 @@
-// Fenkeep boot: wires the page together — canvas sizing, mouse and keyboard
-// orders, the fixed-timestep loop, and the window.fenkeep hooks the
-// playtest drives. A ?shot=<scene>&seed=1 URL composes a screenshot scene
-// through the shot director and freezes it for capture.
+// Fenkeep — boot: wiring the page together.
+//
+// Canvas sizing, mouse and keyboard orders, the fixed-timestep loop, and
+// the window.fenkeep hooks the playtest drives. A ?shot=<scene>&seed=1
+// URL composes a screenshot scene through the shot director and freezes
+// it for capture; without one, the same code starts a live game.
 
 import { CONFIG } from './worldSeed.js';
 import { createInitialState, stepSimulation, fastForward } from './simulation.js';
@@ -45,7 +47,7 @@ function canvasPoint(event) {
 
 function keeperAtTile(x, y) {
   return state.keepers.find(
-    (k) => !k.gone && Math.abs(k.tileX - x) <= 0 && Math.abs(k.tileY - y) <= 0,
+    (k) => !k.gone && k.tileX === x && k.tileY === y,
   ) || state.keepers.find(
     (k) => !k.gone && Math.abs(k.x - (x + 0.5)) < 0.7 && Math.abs(k.y - (y + 0.5)) < 0.9,
   );
@@ -58,8 +60,7 @@ function handleTileClick(x, y) {
   if (!tile) return;
 
   if (state.ui.chosenBuilding) {
-    const def = state.ui.chosenBuilding;
-    const site = placeBuilding(state, def, x, y);
+    const site = placeBuilding(state, state.ui.chosenBuilding, x, y);
     if (site) {
       state.ui.chosenBuilding = null;
       state.ui.selectedBuildingId = site.id;
@@ -91,11 +92,9 @@ function handleTileClick(x, y) {
   }
 
   const selected = state.keepers.find((k) => k.id === state.ui.selectedKeeperId && !k.gone);
-  if (selected) {
-    if (orderKeeper(state, selected, x, y)) {
-      bleep('click');
-      return;
-    }
+  if (selected && orderKeeper(state, selected, x, y)) {
+    bleep('click');
+    return;
   }
 
   if (designateHarvest(state, x, y)) {

@@ -1,6 +1,10 @@
-// Fenkeep keeper roster: the six named keepers, their trades, tunics and
-// moods. A keeper is a small state machine — idle, walking a path, working
-// a timer, carrying a load — driven by the job system in haulJobs.js.
+// Fenkeep — the keeper roster.
+//
+// Six named keepers, each with a trade that makes one kind of work faster:
+// Bram and Tovin cut, Nessa fishes, Odo builds, Mira smokes, Sela weaves.
+// A keeper is a small state machine — idle, walking a path, working a
+// timer, carrying a load home — driven by the job system in haulJobs.js.
+// Mood is read off the three mouths and the roof: fed, warm, lit, housed.
 
 export const KEEPER_DEFS = [
   { name: 'BRAM', trade: 'cutter', color: '#b33a2b', skin: '#e8b98a' },
@@ -43,10 +47,12 @@ export function createKeepers(spawnTiles) {
       tileY: spawn.y,
       facing: 1,
       state: 'idle',
+      phase: null,
       job: null,
       path: null,
       pathI: 0,
       workTimer: 0,
+      tendTimer: 0,
       workKind: null,
       carry: null,
       verb: 'WAITING',
@@ -73,10 +79,11 @@ export function activeKeepers(state) {
 }
 
 export function freeKeepers(state) {
-  return state.keepers.filter((k) => !k.gone && !k.leaving && !k.stayedIn && !k.job && k.state === 'idle');
+  return state.keepers.filter(
+    (k) => !k.gone && !k.leaving && !k.stayedIn && !k.job && k.state === 'idle',
+  );
 }
 
-// Mood is read off the three mouths and the roof: fed, warm, lit, housed.
 export function refreshMoods(state) {
   for (const k of state.keepers) {
     if (k.gone) continue;
@@ -92,11 +99,13 @@ export function refreshMoods(state) {
 export function housedCapacity(state) {
   return state.buildings
     .filter((b) => b.type === 'cot' && (b.state === 'built' || b.state === 'sagging'))
-    .reduce((sum, b) => sum + 2, 0);
+    .reduce((sum) => sum + 2, 0);
 }
 
 export function assignHousing(state) {
-  const cots = state.buildings.filter((b) => b.type === 'cot' && (b.state === 'built' || b.state === 'sagging'));
+  const cots = state.buildings.filter(
+    (b) => b.type === 'cot' && (b.state === 'built' || b.state === 'sagging'),
+  );
   const beds = [];
   for (const cot of cots) { beds.push(cot.id, cot.id); }
   let i = 0;

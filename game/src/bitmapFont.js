@@ -1,6 +1,9 @@
-// Fenkeep bitmap font: a hand-drawn 5x7 glyph set rendered as filled rects,
-// so in-world labels stay chunky and legible when the 384x240 canvas is
-// shrunk to a contact-sheet cell. Uppercase only; verbs read as signage.
+// Fenkeep — bitmap font.
+//
+// In-world text (keeper name plates, disaster labels, the water gauge) is
+// drawn with this hand-set 5x7 glyph set as filled rects. Chunky bitmap
+// letters survive the shrink to contact-sheet size where a smooth font
+// would blur into noise. Uppercase only: the marsh speaks in signage.
 
 const GLYPHS = {
   A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
@@ -62,7 +65,7 @@ export const GLYPH_H = 7;
 export const GLYPH_ADVANCE = 6;
 
 export function measureText(text, scale = 1) {
-  return Math.max(0, text.length * GLYPH_ADVANCE - 1) * scale;
+  return Math.max(0, String(text).length * GLYPH_ADVANCE - 1) * scale;
 }
 
 export function drawText(ctx, text, x, y, color, scale = 1) {
@@ -82,8 +85,8 @@ export function drawText(ctx, text, x, y, color, scale = 1) {
   }
 }
 
-// A label plate: dark backing with paper text, the way keeper name tags and
-// disaster labels are drawn so they survive shrinking.
+// A label plate: dark backing, ink border, paper text. Keeper tags and
+// disaster labels sit on plates so they stay readable over any tile.
 export function drawLabelPlate(ctx, text, cx, y, scale = 1, textColor = '#e7dcc6') {
   const w = measureText(text, scale) + 4 * scale;
   const h = (GLYPH_H + 2) * scale;

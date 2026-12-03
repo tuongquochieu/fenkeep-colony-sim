@@ -1,9 +1,13 @@
-// Fenkeep tile atlas: every sprite is drawn from flat rects in code — marsh
-// tiles with contour bands, six buildings whose purpose reads by silhouette
-// alone, keepers with tunics and carry icons. No image files anywhere.
+// Fenkeep — the tile atlas: every sprite drawn from flat rects in code.
+//
+// Marsh tiles with contour bands, six buildings whose purpose reads by
+// silhouette alone, keepers with tunics and carry icons. Deterioration is
+// drawn, not just labelled: a plot the next Wetmoon will sag gets a dark
+// water-stain creeping up its stilts, and a sagging building sits lower,
+// leans, and cracks before it goes under. No image files anywhere.
 
 import { PALETTE } from './worldSeed.js';
-import { TILE, isFlooded } from './settlementMap.js';
+import { TILE, isFlooded, floodsNextRise } from './settlementMap.js';
 
 const INK = PALETTE.ink;
 
@@ -22,7 +26,6 @@ export function drawTile(ctx, map, tile, px, py, animT) {
   const { kind } = tile;
   if (kind === TILE.WATER) {
     rect(ctx, px, py, 16, 16, PALETTE.water);
-    // drifting wave dashes, phase from the tile's own seed
     const ph = (animT * 0.7 + tile.tuftSeed * 6.28) % 6.28;
     const off = Math.sin(ph) > 0 ? 1 : 0;
     rect(ctx, px + 2 + off, py + 4, 5, 1, PALETTE.waterLight);
@@ -68,7 +71,6 @@ export function drawTile(ctx, map, tile, px, py, animT) {
     rect(ctx, px, py + 12, 16, 1, PALETTE.timberDark);
     for (let i = 0; i < 4; i++) rect(ctx, px + 2 + i * 4, py + 4, 1, 8, PALETTE.timberDark);
   } else {
-    // seeded tufts and mud flecks
     const s = tile.tuftSeed;
     if (s > 0.25) {
       const gx = px + 2 + Math.floor(s * 10);
@@ -83,6 +85,12 @@ export function drawTile(ctx, map, tile, px, py, animT) {
     ctx.fillRect(px, py, 16, 16);
     rect(ctx, px + 2, py + 5, 5, 1, PALETTE.waterFoam);
     rect(ctx, px + 9, py + 11, 4, 1, PALETTE.waterFoam);
+  } else if (floodsNextRise(map, tile) && tile.buildingId === null) {
+    // The next Wetmoon takes this ground: a damp warning tint along its
+    // south edge, so the coming shoreline is visible before it arrives.
+    ctx.fillStyle = 'rgba(22,50,70,0.30)';
+    ctx.fillRect(px, py + 11, 16, 5);
+    rect(ctx, px + 3, py + 12, 4, 1, PALETTE.waterFoam);
   }
 }
 
@@ -96,7 +104,6 @@ function smokePuff(ctx, x, y, r, alpha) {
 function drawHearth(ctx, x, y, b, animT) {
   rect(ctx, x + 2, y + 6, 28, 24, PALETTE.timberDark);
   rect(ctx, x + 3, y + 7, 26, 22, PALETTE.timber);
-  // roof
   rect(ctx, x + 1, y + 2, 30, 9, '#4a3421');
   rect(ctx, x + 1, y + 2, 30, 2, '#65482c');
   rect(ctx, x + 14, y + 0, 4, 5, '#33241a');
@@ -105,7 +112,7 @@ function drawHearth(ctx, x, y, b, animT) {
     smokePuff(ctx, x + 16, y - 2 - rise, 2.4, 0.75 - rise * 0.06);
     smokePuff(ctx, x + 17, y - 6 - rise, 3.2, 0.5 - rise * 0.04);
   }
-  // fire diamond window
+  // The fire window: a bright diamond when the hearth burns.
   const cx = x + 16;
   const cy = y + 20;
   ctx.fillStyle = b.lit ? PALETTE.lanternBright : '#3a2c20';
@@ -140,7 +147,6 @@ function drawLantern(ctx, x, y, b, animT) {
 
 function drawSmokehouse(ctx, x, y, b, animT) {
   rect(ctx, x + 2, y + 8, 28, 22, '#6e4630');
-  // long roof
   rect(ctx, x + 0, y + 3, 32, 8, '#8a3b2a');
   rect(ctx, x + 0, y + 3, 32, 2, '#a34f38');
   for (let i = 0; i < 4; i++) rect(ctx, x + 4 + i * 8, y + 4, 2, 6, '#7a3324');
@@ -149,7 +155,7 @@ function drawSmokehouse(ctx, x, y, b, animT) {
     smokePuff(ctx, x + 9, y + 1 - rise, 2.2, 0.7 - rise * 0.06);
     smokePuff(ctx, x + 23, y + 0 - rise, 2.8, 0.55 - rise * 0.05);
   }
-  // fish rack: hanging fish silhouettes
+  // Hanging fish: the silhouette that says what this building is for.
   for (let i = 0; i < 3; i++) {
     const fx = x + 6 + i * 7;
     rect(ctx, fx, y + 16, 1, 3, PALETTE.ink);
@@ -161,12 +167,11 @@ function drawSmokehouse(ctx, x, y, b, animT) {
 }
 
 function drawCot(ctx, x, y, b, animT) {
-  // stilts first: tall legs read as "this one survives the water"
+  // Stilts first: tall legs read as "this one survives the water".
   for (const [lx, ly] of [[3, 22], [26, 22], [3, 27], [26, 27]]) {
     rect(ctx, x + lx, y + ly, 3, 8, PALETTE.timberDark);
   }
   rect(ctx, x + 1, y + 20, 30, 3, PALETTE.timber);
-  // A-frame thatch roof
   ctx.fillStyle = PALETTE.thatch;
   ctx.beginPath();
   ctx.moveTo(x + 16, y + 1);
@@ -179,7 +184,6 @@ function drawCot(ctx, x, y, b, animT) {
   ctx.stroke();
   rect(ctx, x + 9, y + 12, 14, 2, PALETTE.thatchDark);
   rect(ctx, x + 13, y + 6, 6, 2, PALETTE.thatchDark);
-  // door + window
   rect(ctx, x + 13, y + 14, 6, 6, PALETTE.timberDark);
   rect(ctx, x + 21, y + 15, 4, 4, '#ffd98a');
   outline(ctx, x + 21, y + 15, 4, 4);
@@ -187,7 +191,6 @@ function drawCot(ctx, x, y, b, animT) {
 
 function drawRick(ctx, x, y, b, animT) {
   rect(ctx, x + 3, y + 22, 26, 4, PALETTE.timberDark);
-  // stacked peat blocks
   const rows = [[6, 16, 20], [8, 11, 16], [11, 6, 10]];
   for (const [rx, ry, rw] of rows) {
     rect(ctx, x + rx, y + ry, rw, 5, '#241a12');
@@ -203,14 +206,12 @@ function drawRack(ctx, x, y, b, animT) {
   rect(ctx, x + 4, y + 4, 2, 24, PALETTE.timberDark);
   rect(ctx, x + 26, y + 4, 2, 24, PALETTE.timberDark);
   rect(ctx, x + 3, y + 4, 26, 2, PALETTE.timber);
-  // gold reed bundles hanging
   for (let i = 0; i < 4; i++) {
     const bx = x + 7 + i * 6;
     rect(ctx, bx, y + 6, 3, 12, PALETTE.reedGold);
     rect(ctx, bx, y + 6, 3, 2, PALETTE.reedDark);
     rect(ctx, bx + 1, y + 18, 1, 4, PALETTE.reedDark);
   }
-  // finished thatch bundle on top
   rect(ctx, x + 11, y + 0, 10, 4, PALETTE.thatch);
   outline(ctx, x + 11, y + 0, 10, 4);
 }
@@ -224,7 +225,8 @@ const BUILDING_DRAW = {
   rack: drawRack,
 };
 
-export function drawBuilding(ctx, building, px, py, animT) {
+// stage: 'sound' | 'low' | 'sagging' | 'sunk' (see waterline.js).
+export function drawBuilding(ctx, building, px, py, animT, stage = 'sound') {
   const draw = BUILDING_DRAW[building.type];
   if (!draw) return;
   if (building.state === 'sunk') {
@@ -235,15 +237,26 @@ export function drawBuilding(ctx, building, px, py, animT) {
     drawSite(ctx, building, px, py, animT);
     return;
   }
-  const sag = building.state === 'sagging' ? 2 : 0;
-  draw(ctx, px, py + sag, building, animT);
-  if (building.state === 'sagging') {
-    ctx.fillStyle = 'rgba(22,50,70,0.35)';
-    ctx.fillRect(px, py + 24, building.w * 16, 8);
-    // crack lines
+  const sagging = stage === 'sagging';
+  const drop = sagging ? 3 : 0;
+  draw(ctx, px, py + drop, building, animT);
+  if (stage === 'low') {
+    // Water-stain creeping up the base: this plot sags at the next rise.
+    ctx.fillStyle = 'rgba(22,50,70,0.45)';
+    ctx.fillRect(px, py + building.h * 16 - 5, building.w * 16, 5);
+    rect(ctx, px + 4, py + building.h * 16 - 5, 5, 1, PALETTE.waterFoam);
+    rect(ctx, px + building.w * 16 - 10, py + building.h * 16 - 3, 4, 1, PALETTE.waterFoam);
+  }
+  if (sagging) {
+    // Sunk lower, water at the floorboards, cracks in the walls.
+    ctx.fillStyle = 'rgba(22,50,70,0.5)';
+    ctx.fillRect(px, py + building.h * 16 - 9, building.w * 16, 9);
+    rect(ctx, px + 3, py + building.h * 16 - 8, 6, 1, PALETTE.waterFoam);
+    rect(ctx, px + building.w * 16 - 12, py + building.h * 16 - 5, 5, 1, PALETTE.waterFoam);
     rect(ctx, px + 8, py + 10, 1, 7, INK);
     rect(ctx, px + 9, py + 14, 3, 1, INK);
     rect(ctx, px + 21, py + 8, 1, 6, INK);
+    rect(ctx, px + 15, py + 16, 1, 5, INK);
   }
   if (building.cycleActive) {
     drawProgressArc(ctx, px + building.w * 8, py - 3, building.progress);
@@ -253,17 +266,15 @@ export function drawBuilding(ctx, building, px, py, animT) {
 function drawSite(ctx, b, px, py, animT) {
   const w = b.w * 16;
   const h = b.h * 16;
-  // ghost of the finished building
   ctx.globalAlpha = 0.38;
   BUILDING_DRAW[b.type](ctx, px, py, { ...b, lit: false, cycleActive: false }, animT);
   ctx.globalAlpha = 1;
-  // scaffold poles + planks
   rect(ctx, px + 1, py + 2, 2, h - 4, PALETTE.timberDark);
   rect(ctx, px + w - 3, py + 2, 2, h - 4, PALETTE.timberDark);
   rect(ctx, px + 1, py + 6, w - 2, 2, PALETTE.timber);
   const builtH = Math.floor((h - 8) * Math.min(1, b.progress * 1.4));
   if (builtH > 0) rect(ctx, px + 3, py + h - 4 - builtH, w - 6, builtH, 'rgba(138,84,54,0.55)');
-  // delivered material pips
+  // Delivered-material pips along the south edge.
   let pip = 0;
   for (const [res, n] of Object.entries(b.materialsNeeded || {})) {
     for (let i = 0; i < n; i++) {
@@ -272,18 +283,15 @@ function drawSite(ctx, b, px, py, animT) {
       pip++;
     }
   }
-  // progress bar
   rect(ctx, px + 2, py - 5, w - 4, 3, INK);
   rect(ctx, px + 3, py - 4, Math.floor((w - 6) * b.progress), 1, PALETTE.lanternBright);
 }
 
 function drawSunk(ctx, b, px, py, animT) {
   const w = b.w * 16;
-  // broken stilt stubs
   rect(ctx, px + 3, py + 20, 3, 7, PALETTE.timberDark);
   rect(ctx, px + w - 6, py + 22, 3, 5, PALETTE.timberDark);
   rect(ctx, px + 10, py + 24, 3, 4, '#33241a');
-  // awash roof
   ctx.fillStyle = PALETTE.thatchDark;
   ctx.beginPath();
   ctx.moveTo(px + w / 2, py + 12);
@@ -341,23 +349,18 @@ export function drawKeeper(ctx, keeper, px, py, animT) {
   const working = keeper.state === 'working';
   const bob = walking ? Math.abs(Math.sin(keeper.walkPhase)) * 1.6 : 0;
   const y = py - bob;
-  // shadow
   ctx.fillStyle = 'rgba(10,14,18,0.35)';
   ctx.beginPath();
   ctx.ellipse(px + 5, py + 14, 5, 2, 0, 0, Math.PI * 2);
   ctx.fill();
-  // legs
   const legSwing = walking ? Math.sin(keeper.walkPhase) * 2 : 0;
   rect(ctx, px + 2 + legSwing * 0.4, y + 10, 2, 4, '#33241a');
   rect(ctx, px + 6 - legSwing * 0.4, y + 10, 2, 4, '#33241a');
-  // tunic
   rect(ctx, px + 1, y + 5, 8, 6, keeper.color);
   outline(ctx, px + 1, y + 5, 8, 6);
-  // head + hair
   rect(ctx, px + 2, y + 0, 6, 5, keeper.skin);
   rect(ctx, px + 2, y + 0, 6, 2, '#33241a');
   outline(ctx, px + 2, y + 0, 6, 5);
-  // tool swing while working
   if (working) {
     const a = Math.sin(keeper.swingPhase) * 0.9;
     const hx = px + 5 + keeper.facing * 4;
@@ -375,7 +378,6 @@ export function drawKeeper(ctx, keeper, px, py, animT) {
     ctx.lineTo(hx + keeper.facing * 3, hy - 2);
     ctx.stroke();
   }
-  // carry icon above the head
   if (keeper.carry) {
     drawResourceIcon(ctx, keeper.carry, px + 1, y - 9);
   }

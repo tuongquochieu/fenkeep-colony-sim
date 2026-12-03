@@ -1,22 +1,27 @@
-// Fenkeep HUD: the paper panels outside the map. Stores with counts, the
-// three mouths as bars, the keeper roster, the build menu rows, the chains
-// poster and the chronicle line — all synced from sim state each frame so
-// the HTML the judge reads is the same truth the canvas draws.
+// Fenkeep — the HUD: paper panels outside the map.
+//
+// Hybrid rendering by design: the world lives on the 384x240 canvas,
+// while stores, meters, the roster, the crisis forecast and the build
+// menu are HTML panels beside it, crisp at any size. Everything here is
+// synced from sim state each frame, so the HTML a judge reads is the
+// same truth the canvas draws. The forecast strip in the top bar counts
+// down to the Wetmoon and names the plots at risk before the water
+// arrives — the crisis is forecast, never a surprise.
 
 import { RESOURCE_DEFS, CONFIG } from './worldSeed.js';
-import { dayReadout, daysUntilWetmoon } from './dayClock.js';
+import { dayReadout, daysUntilWetmoon, forecastText } from './dayClock.js';
 import { buildMenuRows } from './buildMenu.js';
-import { BUILDINGS } from './buildingCatalog.js';
+import { BUILDINGS, risesLeft } from './buildingCatalog.js';
 import { RECIPES } from './productionChains.js';
 import { titleCase } from './needMeters.js';
+import { plotsAtRisk, plotName, deteriorationStage } from './waterline.js';
 
 const el = (id) => document.getElementById(id);
 
 let built = false;
 
 function buildStaticRows(state) {
-  const resList = el('resource-list');
-  resList.innerHTML = RESOURCE_DEFS.map((r) => `
+  el('resource-list').innerHTML = RESOURCE_DEFS.map((r) => `
     <div class="res-row">
       <span class="res-swatch" style="background:${r.color}"></span>
       <span class="res-name">${r.name}</span>
@@ -76,11 +81,39 @@ function buildStaticRows(state) {
   built = true;
 }
 
+function setMeter(id, value, max, alarm) {
+  el(`meter-${id}-fill`).style.width = `${Math.max(0, Math.min(100, (value / max) * 100))}%`;
+  el(`meter-${id}-num`).textContent = `${Math.round(value)} / ${max}`;
+  el(`meter-${id}-row`).classList.toggle('alarm', alarm);
+}
+
+function syncForecast(state) {
+  const atRisk = plotsAtRisk(state);
+  const until = daysUntilWetmoon(state.clock.day);
+  const strip = el('forecast-strip');
+  strip.textContent = forecastText(state, atRisk.length);
+  strip.classList.toggle('urgent', until <= 2);
+  strip.classList.toggle('danger', until <= 2 && atRisk.length > 0);
+  state.ui.wetmoonTomorrow = until === 1;
+
+  const body = el('forecast-body');
+  if (atRisk.length === 0) {
+    body.textContent = `Every plot clears the water at +${state.map.waterLevel + 1}. Low ground floods first — the damp edge shows where.`;
+  } else {
+    const names = atRisk.map((b) => {
+      const stage = deteriorationStage(state, b);
+      const fate = stage === 'sagging' ? 'sinks' : 'sags';
+      return `${plotName(b)} ${fate} at the next rise`;
+    });
+    body.textContent = `${names.join('; ')}. Tall stilts and high plots survive; cots stand tallest.`;
+  }
+}
+
 export function syncHud(state) {
   if (!built) buildStaticRows(state);
 
   el('day-readout').textContent = dayReadout(state);
-  state.ui.wetmoonTomorrow = daysUntilWetmoon(state.clock.day) === 1;
+  syncForecast(state);
 
   el('btn-pause').classList.toggle('pressed', state.ui.speed === 0);
   el('btn-1x').classList.toggle('pressed', state.ui.speed === 1);
@@ -135,12 +168,6 @@ export function syncHud(state) {
   }
 }
 
-function setMeter(id, value, max, alarm) {
-  el(`meter-${id}-fill`).style.width = `${Math.max(0, Math.min(100, (value / max) * 100))}%`;
-  el(`meter-${id}-num`).textContent = `${Math.round(value)} / ${max}`;
-  el(`meter-${id}-row`).classList.toggle('alarm', alarm);
-}
-
 let lastBuildHtml = '';
 
 function syncBuildMenu(state) {
@@ -155,7 +182,7 @@ function syncBuildMenu(state) {
       <span class="build-icon" style="background:${r.color}">${r.icon}</span>
       <span class="build-main">
         <span class="build-name">${r.name}</span><br>
-        <span class="build-cost">${r.cost}</span>
+        <span class="build-cost">${r.cost} · ${r.stiltText}</span>
         ${r.lockText ? `<span class="build-lock"> — ${r.lockText}</span>` : ''}
       </span>
     </button>`).join('');
@@ -165,7 +192,7 @@ function syncBuildMenu(state) {
   }
   const chosen = rows.find((r) => r.chosen);
   el('build-hint').textContent = chosen
-    ? `${chosen.name}: ${chosen.blurb} Click a dry plot to stake it.`
+    ? `${chosen.name}: ${chosen.blurb} Hover a plot — the ghost says how many rises it survives there.`
     : 'Pick a building, then click a plot. Keepers haul and hammer it up.';
 }
 
@@ -186,13 +213,17 @@ function syncKeeperCard(state) {
     card.classList.remove('hidden');
     const def = BUILDINGS[b.type];
     el('keeper-name').textContent = def.name;
+    const stage = deteriorationStage(state, b);
+    const rises = risesLeft(b, state.map.waterLevel);
     const stateText = b.state === 'site'
       ? `Under construction, ${Math.round(b.progress * 100)}% hammered.`
-      : b.state === 'sagging'
+      : stage === 'sagging'
         ? 'Sagging in the water. One more rise takes it.'
-        : b.state === 'sunk'
+        : stage === 'sunk'
           ? 'Gone under. The stilts remember.'
-          : def.blurb;
+          : stage === 'low'
+            ? `Standing, but low: it sags at the next Wetmoon and sinks at the one after.`
+            : `${def.blurb} Survives ${rises} more rise${rises === 1 ? '' : 's'} here.`;
     el('keeper-line1').textContent = stateText;
     const recipe = RECIPES[b.type];
     el('keeper-line2').textContent = recipe

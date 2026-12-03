@@ -1,9 +1,14 @@
-// Fenkeep build menu: choosing a building, previewing its ghost on a plot,
-// and raising a construction site that keepers then haul materials to and
-// hammer up. placeBuilding is the real API — the shot director composes its
-// hamlet through the same call the player's clicks make.
+// Fenkeep — the build menu and construction sites.
+//
+// Choosing a building shows its ghost on the hovered plot, tinted by
+// whether the plot can take it and how many Wetmoon rises the finished
+// building would survive there. placeBuilding is the one real placement
+// API: the player's clicks and the shot director's compositions both go
+// through it, so a screenshot can never show a hamlet the game itself
+// could not build. A site's cost is paid by hauling — keepers fetch each
+// piece out of stock, so building takes hands and time, not just goods.
 
-import { BUILDINGS, BUILD_ORDER, canAfford, missingText, payCost, costText } from './buildingCatalog.js';
+import { BUILDINGS, BUILD_ORDER, canAfford, missingText, costText, risesLeft } from './buildingCatalog.js';
 import { canBuildAt, plotElevation, tileAt } from './settlementMap.js';
 import { say } from './haulJobs.js';
 import { bleep } from './soundBleep.js';
@@ -45,9 +50,6 @@ export function createBuilding(state, type, x, y, built = false) {
   return building;
 }
 
-// Player placement: checks the plot and the stores, stakes the site, and
-// lets the build job haul each piece out of stock (fetching is what pays),
-// so a site's cost is time and stock together.
 export function placeBuilding(state, type, x, y) {
   const def = BUILDINGS[type];
   if (!def) return null;
@@ -72,6 +74,16 @@ export function placementValid(state, type, x, y) {
   return canBuildAt(state.map, x, y, def.w, def.h) && canAfford(state.stocks, def);
 }
 
+// How the ghost should be judged on a hovered plot: rises the finished
+// building would survive there (it sags on the rise past its safe level
+// and sinks on the next, so risesLeft counts both).
+export function ghostRisesLeft(state, type, x, y) {
+  const def = BUILDINGS[type];
+  if (!def) return 0;
+  const probe = { type, elevation: plotElevation(state.map, x, y, def.w, def.h) };
+  return risesLeft(probe, state.map.waterLevel);
+}
+
 export function buildMenuRows(state) {
   return BUILD_ORDER.map((id) => {
     const def = BUILDINGS[id];
@@ -83,6 +95,7 @@ export function buildMenuRows(state) {
       color: def.color,
       cost: costText(def),
       blurb: def.blurb,
+      stiltText: `stilts +${def.stiltBonus}`,
       locked: !afford,
       lockText: afford ? '' : missingText(state.stocks, def),
       chosen: state.ui.chosenBuilding === id,

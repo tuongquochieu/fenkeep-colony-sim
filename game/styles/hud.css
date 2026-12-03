@@ -1,6 +1,8 @@
-/* Fenkeep HUD: paper panels, ink text, timber borders, lantern-orange accents.
-   The panels sit outside the map canvas; only the build menu and the chains
-   poster slide over the canvas edge when opened. */
+/* Fenkeep HUD — hybrid rendering.
+   The marsh lives on the 384x240 canvas; everything textual lives here,
+   in paper panels outside the map: the crisis forecast strip, stores,
+   the three mouths, the keeper roster, the build menu. Paper, ink,
+   timber borders, lantern-orange accents. */
 
 :root {
   --paper: #e7dcc6;
@@ -85,6 +87,31 @@ html, body {
 .tbtn.wide { padding: 5px 14px; letter-spacing: 1px; }
 .tbtn.off { opacity: 0.55; }
 
+/* ---------- crisis forecast strip ---------- */
+#forecast-strip {
+  background: var(--ink);
+  color: var(--paper);
+  border: 3px solid var(--timber-dark);
+  padding: 4px 12px;
+  font-weight: 900;
+  font-size: 15px;
+  letter-spacing: 1.5px;
+  text-align: center;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
+}
+#forecast-strip.urgent {
+  background: #4a2c14;
+  color: #ffd98a;
+  border-color: var(--lantern);
+}
+#forecast-strip.danger {
+  background: #5c1a12;
+  color: #ffb3a0;
+  border-color: var(--danger);
+}
+
+#forecast-body { font-size: 11px; line-height: 1.35; margin: 0; }
+
 /* ---------- stage ---------- */
 #stage-row {
   display: flex;
@@ -118,25 +145,26 @@ html, body {
   width: 296px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-height: 0;
 }
 
 .panel {
   background: var(--paper);
   border: 3px solid var(--timber-dark);
-  padding: 8px 10px;
+  padding: 6px 9px;
   box-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
 }
 
 .panel h2 {
-  margin: 0 0 6px 0;
-  font-size: 13px;
+  margin: 0 0 4px 0;
+  font-size: 12px;
   letter-spacing: 2px;
   border-bottom: 2px solid var(--timber);
   padding-bottom: 3px;
 }
 
+#forecast { flex: 0 0 auto; }
 #resources { flex: 0 0 auto; }
 #meters { flex: 0 0 auto; }
 #roster { flex: 1 1 auto; overflow: hidden; }
@@ -147,26 +175,26 @@ html, body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 0;
+  padding: 1px 0;
   font-size: 15px;
 }
 .res-swatch {
-  width: 18px; height: 18px;
+  width: 15px; height: 15px;
   border: 2px solid var(--ink);
   flex: 0 0 auto;
 }
 .res-name { flex: 1; font-weight: 700; letter-spacing: 1px; font-size: 13px; }
-.res-count { font-weight: 900; font-size: 20px; min-width: 44px; text-align: right; }
+.res-count { font-weight: 900; font-size: 17px; min-width: 44px; text-align: right; }
 .res-count.low { color: var(--danger); }
 
 /* meters */
-.meter-row { margin: 5px 0; }
+.meter-row { margin: 3px 0; }
 .meter-head {
   display: flex; justify-content: space-between;
-  font-size: 13px; font-weight: 900; letter-spacing: 1px;
+  font-size: 12px; font-weight: 900; letter-spacing: 1px;
 }
 .meter-bar {
-  height: 14px;
+  height: 11px;
   border: 2px solid var(--ink);
   background: #b9a888;
   margin-top: 2px;
@@ -177,24 +205,24 @@ html, body {
 .meter-fill.rations { background: var(--reed); }
 .meter-row.alarm .meter-head { color: var(--danger); }
 .meter-row.alarm .meter-bar { border-color: var(--danger); }
-#meter-note { font-size: 11px; margin: 6px 0 0 0; line-height: 1.35; }
+#meter-note { font-size: 11px; margin: 4px 0 0 0; line-height: 1.3; }
 
 /* roster */
 .keeper-row {
   display: flex; align-items: center; gap: 7px;
-  padding: 3px 4px;
-  font-size: 12px;
+  padding: 1px 4px;
+  font-size: 11px;
   cursor: pointer;
   border: 2px solid transparent;
 }
 .keeper-row:hover { background: #efe3c8; }
 .keeper-row.selected { border-color: var(--lantern); background: #f3e7cb; }
 .keeper-row.gone { opacity: 0.45; }
-.keeper-dot { width: 12px; height: 12px; border: 2px solid var(--ink); flex: 0 0 auto; }
+.keeper-dot { width: 10px; height: 10px; border: 2px solid var(--ink); flex: 0 0 auto; }
 .keeper-name { font-weight: 900; letter-spacing: 1px; }
 .keeper-job { flex: 1; text-align: right; font-size: 11px; }
 
-#objective-text { font-size: 12px; line-height: 1.4; margin: 0; }
+#objective-text { font-size: 11px; line-height: 1.35; margin: 0; }
 
 /* ---------- overlays on the map ---------- */
 #build-menu {
@@ -258,7 +286,6 @@ html, body {
   font-size: 11px;
   white-space: nowrap;
   background: #f0e5cb;
-  white-space: nowrap;
 }
 .chain-arrow { font-weight: 900; color: var(--timber-dark); }
 .chain-note { font-size: 11px; line-height: 1.35; margin: 2px 0 8px 0; }

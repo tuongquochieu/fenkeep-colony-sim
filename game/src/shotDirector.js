@@ -1,7 +1,13 @@
-// Fenkeep shot director: composes the four screenshot scenes through the
-// same APIs play uses — placeBuilding, orderKeeper, riseWater, lightLanterns
-// — then fast-forwards the real simulation and freezes it. Every keeper,
-// building and label in a shot is a state the game itself produced.
+// Fenkeep — the shot director.
+//
+// Composes the four screenshot scenes through the same APIs play uses —
+// placeBuilding, orderKeeper, riseWater, lightLanterns — then
+// fast-forwards the real simulation and freezes it. Every keeper,
+// building and label in a shot is a state the game itself produced; the
+// director only chooses which orders to give and where to stop the
+// clock. Shot days are picked so the Wetmoon forecast banner is on
+// screen in the cover and chains scenes: the crisis counts down in the
+// frame, exactly as it does in play.
 
 import { placeStanding, placeBuilding } from './buildMenu.js';
 import { orderKeeper, designateHarvest, say } from './haulJobs.js';
@@ -9,7 +15,6 @@ import { riseWater } from './waterline.js';
 import { lightLanterns } from './needMeters.js';
 import { fastForward } from './simulation.js';
 import { findPath } from './pathfind.js';
-import { tileAt } from './settlementMap.js';
 
 function keeper(state, name) {
   return state.keepers.find((k) => k.name === name);
@@ -47,9 +52,10 @@ function freeze(state) {
   state.ui.introShown = false;
 }
 
-// The developed hamlet the cover, chains and fail shots share: a smokehouse
-// on the plateau, a doomed rick and a low lantern on the east shore, and
-// the water already risen twice.
+// The developed hamlet the cover, chains and fail scenes share: a
+// smokehouse on the plateau, a doomed rick and a low lantern on the east
+// shore, and the water already risen twice — so one plot is sunk, one is
+// sagging, and the forecast has something true to say.
 function buildDevelopedHamlet(state) {
   placeStanding(state, 'smokehouse', 7, 9);
   placeStanding(state, 'rick', 18, 10);
@@ -58,9 +64,23 @@ function buildDevelopedHamlet(state) {
   riseWater(state, (t) => say(state, t));
 }
 
+function stageWorking(state, name, x, y, verb) {
+  const k = keeper(state, name);
+  k.phase = 'working';
+  k.state = 'working';
+  k.verb = verb;
+  k.x = x + 0.5;
+  k.y = y + 0.5;
+  k.tileX = x;
+  k.tileY = y;
+  k.path = null;
+  k.carry = null;
+  return k;
+}
+
 function composeCover(state) {
   buildDevelopedHamlet(state);
-  setClock(state, 18, 0.60, 'dusk');
+  setClock(state, 18, 0.60, 'dusk'); // Wetmoon tomorrow: banner on screen
   setStocks(state, { peat: 15, reeds: 9, thatch: 6, fish: 5, rations: 11 });
   state.meters.warmth = 14;
 
@@ -84,29 +104,15 @@ function composeCover(state) {
     site.inTransit = { thatch: 1 };
     site.progress = 0.55;
   }
-  // Odo hammers from the site's east door tile, clear of Mira's plate.
-  const odo = keeper(state, 'ODO');
+  // Odo hammers from the site's east door tile, clear of Mira's plate
+  // and of the build menu's top edge.
+  const odo = stageWorking(state, 'ODO', 12, 10, 'BUILDING');
   odo.phase = 'hammer';
-  odo.state = 'working';
-  odo.verb = 'BUILDING';
-  odo.x = 11.5;
-  odo.y = 11.5;
-  odo.tileX = 11;
-  odo.tileY = 11;
   odo.facing = -1;
   // Tovin cuts reeds on the south shore (the build draft pulled him in
   // during the fast-forward; the cover wants him on the bed).
-  const tovin = keeper(state, 'TOVIN');
-  orderKeeper(state, tovin, reed.x, reed.y);
-  tovin.phase = 'working';
-  tovin.state = 'working';
-  tovin.verb = 'CUTTING REEDS';
-  tovin.x = reed.x + 0.5;
-  tovin.y = reed.y + 0.5;
-  tovin.tileX = reed.x;
-  tovin.tileY = reed.y;
-  tovin.path = null;
-  tovin.carry = null;
+  orderKeeper(state, keeper(state, 'TOVIN'), reed.x, reed.y);
+  stageWorking(state, 'TOVIN', reed.x, reed.y, 'CUTTING REEDS');
   state.chronicle = state.chronicle.slice(-2);
   say(state, 'Bram hauled peat to the hearth. The east rick went under.');
 
@@ -117,7 +123,7 @@ function composeCover(state) {
 
 function composeChains(state) {
   buildDevelopedHamlet(state);
-  setClock(state, 15, 0.62, 'dusk');
+  setClock(state, 17, 0.62, 'dusk'); // Wetmoon in 2 days: banner on screen
   setStocks(state, { peat: 0, reeds: 12, thatch: 1, fish: 0, rations: 5 });
   state.meters.warmth = 9;
 
@@ -134,40 +140,12 @@ function composeChains(state) {
   orderKeeper(state, keeper(state, 'TOVIN'), reed.x, reed.y);
 
   fastForward(state, 5.5);
-  // Sela stokes from the hearth's east side, clear of the poster.
   const sela = keeper(state, 'SELA');
   sela.x = 9.5;
   sela.tileX = 9;
-  // Odo cuts the east bog; Tovin cuts the south reed bed.
-  const odo = keeper(state, 'ODO');
-  odo.phase = 'working';
-  odo.state = 'working';
-  odo.verb = 'CUTTING PEAT';
-  odo.x = peatEast.x + 0.5;
-  odo.y = peatEast.y + 0.5;
-  odo.tileX = peatEast.x;
-  odo.tileY = peatEast.y;
-  odo.path = null;
-  const tovin = keeper(state, 'TOVIN');
-  tovin.phase = 'working';
-  tovin.state = 'working';
-  tovin.verb = 'CUTTING REEDS';
-  tovin.x = reed.x + 0.5;
-  tovin.y = reed.y + 0.5;
-  tovin.tileX = reed.x;
-  tovin.tileY = reed.y;
-  tovin.path = null;
-  // Nessa fishes the south channel, below the poster's lower edge.
-  const nessa = keeper(state, 'NESSA');
-  nessa.phase = 'working';
-  nessa.state = 'working';
-  nessa.verb = 'FISHING';
-  nessa.x = 6.5;
-  nessa.y = 10.5;
-  nessa.tileX = 6;
-  nessa.tileY = 10;
-  nessa.path = null;
-  nessa.carry = null;
+  stageWorking(state, 'ODO', peatEast.x, peatEast.y, 'CUTTING PEAT');
+  stageWorking(state, 'TOVIN', reed.x, reed.y, 'CUTTING REEDS');
+  stageWorking(state, 'NESSA', 6, 10, 'FISHING');
   state.chronicle = state.chronicle.slice(-1);
   say(state, 'Peat is wanted three ways. The lanterns went dark first.');
 
@@ -214,16 +192,7 @@ function composeOrders(state) {
   site.delivered = { thatch: 3 };
   site.inTransit = { thatch: 1 };
   site.progress = 0.6;
-  // Sela cuts the designated reed bed, below Odo's plate.
-  const sela = keeper(state, 'SELA');
-  sela.phase = 'working';
-  sela.state = 'working';
-  sela.verb = 'CUTTING REEDS';
-  sela.x = 10.5;
-  sela.y = 12.5;
-  sela.tileX = 10;
-  sela.tileY = 12;
-  sela.path = null;
+  const sela = stageWorking(state, 'SELA', 10, 12, 'CUTTING REEDS');
   sela.facing = 1;
   odo.phase = 'hammer';
   odo.state = 'working';
@@ -284,41 +253,19 @@ function composeFail(state) {
   orderKeeper(state, keeper(state, 'SELA'), reed.x, reed.y);
 
   fastForward(state, 4);
-  // Stage the south shore: Tovin fishes, Mira waits on the smokehouse,
-  // Sela cuts the west reed bed — plates clear of the sunk labels.
-  const tovinStage = keeper(state, 'TOVIN');
-  tovinStage.phase = 'working';
-  tovinStage.state = 'working';
-  tovinStage.verb = 'FISHING';
-  tovinStage.x = 6.5;
-  tovinStage.y = 10.5;
-  tovinStage.tileX = 6;
-  tovinStage.tileY = 10;
-  tovinStage.path = null;
-  const mira = keeper(state, 'MIRA');
+  stageWorking(state, 'TOVIN', 6, 10, 'FISHING');
+  const mira = stageWorking(state, 'MIRA', 8, 11, 'NEEDS FISH+PEAT');
   mira.phase = 'tending';
-  mira.state = 'working';
-  mira.verb = 'NEEDS FISH+PEAT';
-  mira.x = 8.5;
-  mira.y = 11.5;
-  mira.tileX = 8;
-  mira.tileY = 11;
-  mira.path = null;
-  const selaStage = keeper(state, 'SELA');
-  selaStage.phase = 'working';
-  selaStage.state = 'working';
-  selaStage.verb = 'CUTTING REEDS';
-  selaStage.x = reed.x + 0.5;
-  selaStage.y = reed.y + 0.5;
-  selaStage.tileX = reed.x;
-  selaStage.tileY = reed.y;
-  selaStage.path = null;
+  stageWorking(state, 'SELA', reed.x, reed.y, 'CUTTING REEDS');
   nessa.stayedIn = true;
   nessa.state = 'stayedIn';
   nessa.verb = 'STAYED IN';
   nessa.x = 4.5;
   nessa.y = 9.5;
+  // Dawn after the bad night: warmth empty, lanterns dark. Set after the
+  // fast-forward so the frozen frame keeps the night's verdict.
   state.meters.warmth = 0;
+  state.meters.light = 0;
 
   state.chronicle = state.chronicle.slice(-1);
   say(state, 'The Wetmoon took the low lantern. The hearth went cold; Nessa stayed in.');

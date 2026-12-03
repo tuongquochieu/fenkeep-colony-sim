@@ -1,8 +1,11 @@
-// Fenkeep settlement map: the marsh itself. A 24x15 tile fen with authored
-// anchors (hamlet plateau west, peat bogs east, water channels south and
-// west) and seeded jitter, so every seed is the same readable place with
-// different tufts. Ground tiles carry an elevation 0..2; the waterline
-// floods whatever falls below it.
+// Fenkeep — the settlement map: the marsh itself.
+//
+// A 24x15 fen with authored anchors — the hamlet plateau in the west,
+// peat bogs in the east, open water along the south and west — plus seeded
+// jitter in the tufts, so every seed is the same readable place wearing
+// slightly different grass. Ground carries an elevation band (0 low shore,
+// 1 mid ring, 2 plateau); the waterline floods whatever falls below it,
+// and the atlas shades the bands so safe plots read at a glance.
 
 import { CONFIG } from './worldSeed.js';
 
@@ -26,14 +29,13 @@ export function tileAt(map, x, y) {
   return map.tiles[tileIndex(x, y)];
 }
 
-// Elevation bands: the hamlet plateau is high (2), a mid ring is 1, the
-// eastern shore and southern bank are low (0) — the first plots the water
-// takes. Contour shading in the atlas makes the bands readable.
 function baseElevation(x, y) {
   if (x >= 4 && x <= 12 && y >= 2 && y <= 10) return 2;
   if (x >= 3 && x <= 14 && y >= 1 && y <= 11) return 1;
   return 0;
 }
+
+const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 export function createMap(rng) {
   const tiles = [];
@@ -59,24 +61,22 @@ export function createMap(rng) {
     if (t) { t.kind = kind; t.stock = stock; }
   };
 
-  // South channel: rows 12..14 water with a wavy north bank.
+  // South channel with a wavy north bank.
   for (let x = 0; x < CONFIG.mapW; x++) {
     const bank = 12 + (Math.sin(x * 0.7) > 0.35 ? 1 : 0);
     for (let y = bank; y < CONFIG.mapH; y++) set(x, y, TILE.WATER);
   }
-  // West pool.
+  // West pool, and a narrow channel reaching toward the hamlet.
   for (let y = 4; y <= 9; y++) {
     for (let x = 0; x <= 2; x++) set(x, y, TILE.WATER);
     if (y >= 5 && y <= 8) set(3, y, TILE.WATER);
   }
-  // A narrow channel from the pool toward the hamlet's south edge.
   set(4, 10, TILE.WATER); set(5, 11, TILE.WATER); set(6, 11, TILE.WATER);
 
-  // Reed beds in the shallows: ground tiles touching water become reed beds
-  // with a harvestable stock, mostly along the south bank and the west pool.
+  // Reed beds grow in the shallows: low ground touching water.
   for (const t of tiles) {
     if (t.kind !== TILE.GROUND) continue;
-    const touchesWater = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+    const touchesWater = NEIGHBOURS.some(([dx, dy]) => {
       const n = tileAt(map, t.x + dx, t.y + dy);
       return n && n.kind === TILE.WATER;
     });
@@ -85,13 +85,14 @@ export function createMap(rng) {
       t.stock = rng.int(4, 7);
     }
   }
-  // Guarantee working reed beds near the hamlet's south shore.
+  // Guaranteed beds on the hamlet's south shore so the first thatch chain
+  // never depends on a lucky seed.
   for (const [x, y] of [[5, 11], [9, 11], [3, 10]]) {
     const t = tileAt(map, x, y);
     if (t && t.kind === TILE.GROUND) { t.kind = TILE.REED; t.stock = 6; }
   }
 
-  // Peat bogs: north-east patch and an eastern patch on the low shore.
+  // Peat bogs: a north-east patch, an eastern patch, a small southern one.
   const bog = (cx, cy, r) => {
     for (let y = cy - r; y <= cy + r; y++) {
       for (let x = cx - r; x <= cx + r; x++) {
@@ -108,10 +109,10 @@ export function createMap(rng) {
   bog(21, 8, 2);
   bog(17, 12, 1);
 
-  // Fishing spots: water tiles next to walkable ground.
+  // Fishing spots: water a keeper can stand beside.
   map.fishingSpots = tiles
     .filter((t) => t.kind === TILE.WATER)
-    .filter((t) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+    .filter((t) => NEIGHBOURS.some(([dx, dy]) => {
       const n = tileAt(map, t.x + dx, t.y + dy);
       return n && n.kind !== TILE.WATER;
     }))
@@ -121,9 +122,15 @@ export function createMap(rng) {
 }
 
 export function isFlooded(map, tile) {
-  // Water laps one band below the building-danger line: at +2 the low
-  // shore (elevation 0) is awash, at +3 the mid ring, at +4 the plateau.
+  // The visible water laps one band below the building-danger line: at
+  // +2 the low shore is awash, at +3 the mid ring, at +4 the plateau.
   return tile.kind === TILE.GROUND && tile.elevation < map.waterLevel - 1;
+}
+
+// Will this ground tile be awash after the next Wetmoon rise? The atlas
+// uses it to paint the "next to flood" warning tint before it happens.
+export function floodsNextRise(map, tile) {
+  return tile.kind === TILE.GROUND && tile.elevation < map.waterLevel;
 }
 
 export function isWalkable(map, x, y, ignoreBuildingId = null) {
@@ -142,7 +149,7 @@ export function walkSpeedAt(map, x, y) {
   return CONFIG.keeperSpeed;
 }
 
-// A buildable plot: dry ground, no building, no site.
+// A buildable plot: dry ground, nothing standing or staked on it.
 export function canBuildAt(map, x, y, w = 2, h = 2) {
   for (let dy = 0; dy < h; dy++) {
     for (let dx = 0; dx < w; dx++) {
@@ -166,7 +173,7 @@ export function plotElevation(map, x, y, w = 2, h = 2) {
   return min === 99 ? 0 : min;
 }
 
-// The nearest walkable tile beside a footprint, where a keeper stands to work.
+// The walkable tile beside a footprint where a keeper stands to work it.
 export function doorTile(map, x, y, w = 2, h = 2) {
   const candidates = [];
   for (let dx = 0; dx < w; dx++) candidates.push([x + dx, y + h], [x + dx, y - 1]);

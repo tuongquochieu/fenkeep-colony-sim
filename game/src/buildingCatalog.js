@@ -1,6 +1,10 @@
-// Fenkeep building catalog: the six buildings a keeper can raise, what each
-// costs, how tall its stilts stand, and the one-line job it does. The build
-// menu, the construction jobs and the waterline all read this table.
+// Fenkeep — the building catalog.
+//
+// Six buildings, each readable by silhouette alone: the Hearth Hall with
+// its fire window, the Lantern Post, the Smokehouse with hanging fish,
+// the tall-stilted Cot, the stacked Peat Rick, the Reed Rack. The build
+// menu, the construction jobs and the waterline all read this one table:
+// what a building costs, how tall its stilts stand, and the job it does.
 
 export const BUILDINGS = {
   hearth: {
@@ -97,7 +101,16 @@ export function payCost(stocks, def) {
   for (const [res, n] of Object.entries(def.cost)) stocks[res] -= n;
 }
 
-// A building survives while elevation + stilts still clear the waterline.
+// A building survives while plot elevation plus stilt height still clears
+// the waterline. The forecast uses this to name plots at risk before the
+// rise, not after it.
 export function safeLevel(building) {
   return building.elevation + BUILDINGS[building.type].stiltBonus;
+}
+
+// How many more Wetmoon rises this building can take before it sinks:
+// safeLevel - waterLevel + 1 (it sags on the rise that passes its level,
+// and goes under on the next one).
+export function risesLeft(building, waterLevel) {
+  return safeLevel(building) - waterLevel + 1;
 }

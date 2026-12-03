@@ -1,14 +1,21 @@
-// Fenkeep world renderer: tiles with contour edges, buildings sorted by
-// depth, dotted job paths, keeper name plates, the placement ghost, and the
-// night overlay with lantern glow. Everything the judge sees in a
-// screenshot is composed here from live sim state.
+// Fenkeep — the world renderer.
+//
+// Tiles with contour edges, buildings and keepers depth-sorted, dotted
+// job paths, keeper name plates, the placement ghost, the night overlay
+// with lantern glow — and the crisis forecast drawn in-world when the
+// Wetmoon is near: a banner counting the days and naming how many plots
+// the next rise will take. Everything a screenshot shows is composed
+// here from live sim state; labels are diegetic cause-and-effect text
+// ("EAST RICK SANK · TOO LOW"), never instructions to the viewer.
 
 import { CONFIG, PALETTE } from './worldSeed.js';
 import { tileAt, canBuildAt } from './settlementMap.js';
 import { BUILDINGS } from './buildingCatalog.js';
 import { drawTile, drawBuilding, drawKeeper, drawResourceIcon } from './tileAtlas.js';
 import { drawText, measureText } from './bitmapFont.js';
-import { skyTint } from './dayClock.js';
+import { skyTint, daysUntilWetmoon } from './dayClock.js';
+import { deteriorationStage, plotsAtRisk } from './waterline.js';
+import { ghostRisesLeft } from './buildMenu.js';
 
 const T = CONFIG.tile;
 
@@ -47,7 +54,6 @@ function drawDesignations(ctx, state, animT) {
   for (const d of state.designations) {
     const px = d.x * T;
     const py = d.y * T;
-    // flag pole + orange pennant
     ctx.fillStyle = PALETTE.timberDark;
     ctx.fillRect(px + 7, py + 2, 1, 9);
     ctx.fillStyle = PALETTE.lantern;
@@ -87,17 +93,27 @@ function drawPaths(ctx, state) {
   }
 }
 
+function plate(ctx, text, cx, y, border, color) {
+  const w = measureText(text) + 6;
+  const x = Math.round(Math.max(1, Math.min(CONFIG.viewW - w - 1, cx - w / 2)));
+  ctx.fillStyle = 'rgba(26,22,18,0.9)';
+  ctx.fillRect(x, y, w, 9);
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 8);
+  drawText(ctx, text, x + 3, y + 1, color);
+}
+
 function keeperLabel(ctx, keeper) {
   const showVerb = !['WAITING', 'RESTING'].includes(keeper.verb);
   if (!showVerb && !keeper.stayedIn && !keeper.leaving) return;
   const cx = keeper.x * T;
-  const topY = keeper.y * T - 26;
   const name = keeper.name;
   const verb = keeper.verb;
   const w = Math.max(measureText(name), measureText(verb)) + 6;
   const h = 17;
   const x = Math.round(Math.max(1, Math.min(CONFIG.viewW - w - 1, cx - w / 2)));
-  const y = Math.round(Math.max(1, topY));
+  const y = Math.round(Math.max(1, keeper.y * T - 26));
   ctx.fillStyle = 'rgba(26,22,18,0.9)';
   ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = keeper.stayedIn || keeper.leaving ? PALETTE.danger : PALETTE.ink;
@@ -107,30 +123,25 @@ function keeperLabel(ctx, keeper) {
   drawText(ctx, verb, x + 3, y + 9, keeper.stayedIn || keeper.leaving ? '#ff9a8a' : '#f59a3c');
 }
 
-function buildingLabel(ctx, building) {
+const SHORT_NAME = {
+  hearth: 'HEARTH', lantern: 'LANTERN', smokehouse: 'SMOKEHOUSE',
+  cot: 'COT', rick: 'RICK', rack: 'RACK',
+};
+
+function buildingLabel(ctx, state, building) {
   const cx = (building.x + building.w / 2) * T;
-  if (building.state === 'sunk') {
+  const stage = deteriorationStage(state, building);
+  if (stage === 'sunk') {
     const side = building.x >= 15 ? 'EAST' : building.x <= 6 ? 'WEST' : 'MIDDLE';
-    let text = `${side} ${BUILDINGS[building.type].name.split(' ')[0]} SANK · TOO LOW`;
-    if (measureText(text) > 150) text = `${side} ${BUILDINGS[building.type].name.split(' ')[0]} SANK`;
-    const w = measureText(text) + 6;
-    const x = Math.round(Math.max(1, Math.min(CONFIG.viewW - w - 1, cx - w / 2)));
-    const y = building.y * T - 13;
-    ctx.fillStyle = 'rgba(26,22,18,0.9)';
-    ctx.fillRect(x, y, w, 9);
-    ctx.strokeStyle = PALETTE.danger;
-    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 8);
-    drawText(ctx, text, x + 3, y + 1, '#ff9a8a');
-  } else if (building.state === 'sagging') {
-    const text = 'SAGGING';
-    const w = measureText(text) + 6;
-    const x = Math.round(cx - w / 2);
-    const y = building.y * T - 10;
-    ctx.fillStyle = 'rgba(26,22,18,0.9)';
-    ctx.fillRect(x, y, w, 9);
-    ctx.strokeStyle = PALETTE.lantern;
-    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 8);
-    drawText(ctx, text, x + 3, y + 1, '#f59a3c');
+    let text = `${side} ${SHORT_NAME[building.type]} SANK · TOO LOW`;
+    if (measureText(text) > 150) text = `${side} ${SHORT_NAME[building.type]} SANK`;
+    plate(ctx, text, cx, building.y * T - 13, PALETTE.danger, '#ff9a8a');
+  } else if (stage === 'sagging') {
+    // Short plates: neighbouring buildings share a row, and the forecast
+    // panel carries the full sentence. The plate only has to shout.
+    plate(ctx, 'SAGGING', cx, building.y * T - 11, PALETTE.danger, '#ff9a8a');
+  } else if (stage === 'low') {
+    plate(ctx, 'LOW', cx, building.y * T - 11, PALETTE.lantern, '#f59a3c');
   }
 }
 
@@ -150,6 +161,13 @@ function drawGhost(ctx, state) {
   ctx.globalAlpha = 0.55;
   drawBuilding(ctx, { type, state: 'built', w: def.w, h: def.h, lit: false, cycleActive: false, progress: 0 }, px, py, 0);
   ctx.globalAlpha = 1;
+  if (valid) {
+    // The ghost answers the only question that matters on this plot:
+    // how many Wetmoon rises would it survive here?
+    const rises = ghostRisesLeft(state, type, hover.x, hover.y);
+    const text = rises >= 5 ? 'SURVIVES 5+ RISES' : `SURVIVES ${rises} RISE${rises === 1 ? '' : 'S'}`;
+    plate(ctx, text, px + (def.w * T) / 2, py - 12, rises <= 1 ? PALETTE.danger : PALETTE.ink, rises <= 1 ? '#ff9a8a' : '#e7dcc6');
+  }
 }
 
 function drawLanternGlows(ctx, state, animT) {
@@ -193,6 +211,29 @@ function drawWaterGauge(ctx, state, animT) {
   }
 }
 
+// The crisis forecast banner: shown in-world when the Wetmoon is two
+// days out or closer, so the threat reads even in a cropped thumbnail.
+function drawForecastBanner(ctx, state) {
+  const until = daysUntilWetmoon(state.clock.day);
+  if (until > 2 || state.over) return;
+  const atRisk = plotsAtRisk(state).length;
+  const w = state.map.waterLevel;
+  const line1 = until === 1 ? 'WETMOON TOMORROW' : `WETMOON IN ${until} DAYS`;
+  const line2 = `WATER +${w} → +${w + 1}${atRisk > 0 ? ` · ${atRisk} AT RISK` : ' · ALL PLOTS CLEAR'}`;
+  const bw = Math.max(measureText(line1), measureText(line2)) + 12;
+  // Anchored top-left: the peat bogs and their keeper plates own the
+  // top-right of the frame.
+  const x = 4;
+  const y = 4;
+  ctx.fillStyle = 'rgba(26,22,18,0.92)';
+  ctx.fillRect(x, y, bw, 20);
+  ctx.strokeStyle = atRisk > 0 ? PALETTE.danger : PALETTE.lantern;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, 19);
+  drawText(ctx, line1, x + 6, y + 2, '#f59a3c');
+  drawText(ctx, line2, x + 6, y + 11, atRisk > 0 ? '#ff9a8a' : '#e7dcc6');
+}
+
 export function renderWorld(ctx, state, animT) {
   const { zoom, camX, camY } = viewTransform(state);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -206,7 +247,6 @@ export function renderWorld(ctx, state, animT) {
   drawContourEdges(ctx, state.map);
   drawDesignations(ctx, state, animT);
 
-  // depth-sorted: buildings and keepers by their south edge
   const drawables = [];
   for (const b of state.buildings) {
     drawables.push({ y: (b.y + b.h) * T, kind: 'building', b });
@@ -220,7 +260,7 @@ export function renderWorld(ctx, state, animT) {
 
   for (const d of drawables) {
     if (d.kind === 'building') {
-      drawBuilding(ctx, d.b, d.b.x * T, d.b.y * T, animT);
+      drawBuilding(ctx, d.b, d.b.x * T, d.b.y * T, animT, deteriorationStage(state, d.b));
     } else {
       if (state.ui.selectedKeeperId === d.k.id) {
         ctx.strokeStyle = PALETTE.lanternBright;
@@ -235,14 +275,12 @@ export function renderWorld(ctx, state, animT) {
 
   drawGhost(ctx, state);
 
-  // labels last so they sit over everything
-  for (const b of state.buildings) buildingLabel(ctx, b);
+  for (const b of state.buildings) buildingLabel(ctx, state, b);
   for (const k of state.keepers) {
     if (!k.gone) keeperLabel(ctx, k);
   }
 
-  // sky tint + glows in world space, then gauge in screen space
-  const [r, g, bl, a] = skyTint(state.clock.phase, state.clock.t);
+  const [r, g, bl, a] = skyTint(state.clock.phase);
   if (a > 0) {
     ctx.fillStyle = `rgba(${r},${g},${bl},${a})`;
     ctx.fillRect(camX, camY, CONFIG.viewW / zoom, CONFIG.viewH / zoom);
@@ -250,5 +288,6 @@ export function renderWorld(ctx, state, animT) {
   drawLanternGlows(ctx, state, animT);
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  drawForecastBanner(ctx, state);
   drawWaterGauge(ctx, state, animT);
 }

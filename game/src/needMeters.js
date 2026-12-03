@@ -1,7 +1,9 @@
-// Fenkeep need meters: warmth, light and rations — the three mouths peat
-// must feed. The hearth burns peat for warmth, lanterns burn it for light,
-// and at dawn every keeper eats. Failures land on named keepers: a cold
-// night keeps someone in bed, an empty store sends someone away.
+// Fenkeep — the need meters: WARMTH, LIGHT, RATIONS.
+//
+// Three mouths, one stock of peat. The Hearth Hall burns peat for warmth,
+// Lantern Posts burn it for light, and at dawn every keeper eats a ration.
+// Failures land on named keepers, never on an abstract score: a cold night
+// keeps someone in bed, an empty ration shelf sends someone away for good.
 
 import { CONFIG } from './worldSeed.js';
 import { builtBuildings } from './waterline.js';
@@ -23,7 +25,7 @@ export function lanternTended(state, lantern) {
   );
 }
 
-// Continuous meter drift: hearth burn, warmth decay, light from lanterns.
+// Continuous drift: hearth burn cycles, warmth decay, light after dark.
 export function tickMeters(state, dt) {
   const m = state.meters;
   const phase = state.clock.phase;
@@ -33,8 +35,8 @@ export function tickMeters(state, dt) {
     if (!hearth.tended) { hearth.lit = false; continue; }
     hearth.burnTimer = (hearth.burnTimer ?? 0) - dt;
     if (hearth.burnTimer <= 0) {
-      const tended = hearthTended(state, hearth);
-      hearth.burnTimer = CONFIG.hearthBurnSeconds * (tended ? 1 : 2);
+      // A keeper standing at the hearth stokes it twice as often.
+      hearth.burnTimer = CONFIG.hearthBurnSeconds * (hearthTended(state, hearth) ? 1 : 2);
       if (state.stocks.peat > 0) {
         state.stocks.peat -= 1;
         m.warmth = Math.min(CONFIG.meterMax, m.warmth + CONFIG.hearthWarmthGain);
@@ -62,8 +64,8 @@ export function tickMeters(state, dt) {
   m.rationsNeed = activeKeepers(state).length;
 }
 
-// Dusk: every standing lantern drinks a peat and lights. An untended
-// lantern burns out halfway through the night; a tended one holds.
+// Dusk: every standing, switched-on lantern drinks a peat and lights. An
+// untended lantern gutters out late in the night; a tended one holds.
 export function lightLanterns(state, chronicle) {
   for (const lantern of builtBuildings(state, 'lantern')) {
     if (!lantern.tended) { lantern.lit = false; continue; }
@@ -87,8 +89,8 @@ export function tickLanternBurnout(state) {
   }
 }
 
-// Dawn: rations are eaten, cold nights and hunger land on named keepers.
-// Returns keeper names that stayed in or left, for the chronicle.
+// Dawn: rations are eaten; a cold night and two hungry dawns land on
+// named keepers through the chronicle.
 export function dawnNeeds(state, chronicle) {
   const keepers = activeKeepers(state);
   for (const k of keepers) {
@@ -117,7 +119,9 @@ export function dawnNeeds(state, chronicle) {
     state.flags.coldNight = false;
     const candidates = keepers.filter((k) => !k.leaving);
     if (candidates.length > 0) {
-      const unlucky = candidates.find((k) => !k.housed) || candidates[state.rng.int(0, candidates.length - 1)];
+      // The keeper sleeping rough feels the cold first.
+      const unlucky = candidates.find((k) => !k.housed)
+        || candidates[state.rng.int(0, candidates.length - 1)];
       unlucky.stayedIn = true;
       unlucky.state = 'stayedIn';
       unlucky.verb = 'STAYED IN';

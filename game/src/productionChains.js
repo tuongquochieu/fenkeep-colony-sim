@@ -1,6 +1,11 @@
-// Fenkeep production chains: reeds become thatch on the rack, fish and peat
-// become rations in the smokehouse. Every conversion is a tended cycle with
-// a visible progress arc; a starved chain says what it is waiting for.
+// Fenkeep — production chains.
+//
+// Two conversions carry the whole economy: reeds weave into thatch on the
+// Reed Rack (thatch unlocks the tall Stilt Cots), and fish plus peat smoke
+// into rations in the Smokehouse (raw fish feeds no one). Each conversion
+// is a tended cycle with a visible progress bar; a starved chain says
+// what it is waiting for in the tender's verb. Harvest yields live here
+// too, so the job system reads one table for work and reward.
 
 import { workSpeedFor } from './colonistRoster.js';
 
@@ -46,13 +51,13 @@ export function missingInput(stocks, recipe) {
   return null;
 }
 
-// One tend cycle step for a keeper standing at a converter building.
-// Returns 'working' | 'waiting' | 'done' so the job system can set verbs.
+// Advance one conversion cycle. A tender works at their trade speed; a
+// building left switched on with nobody standing at it still converts at
+// half rate — the chains slow down, they do not stop.
+// Returns 'working' | 'waiting' | 'done'.
 export function tickConversion(state, building, keeper, dt) {
   const recipe = recipeFor(building.type);
   if (!recipe) return 'done';
-  // A tender works the building at their trade speed; left alone it still
-  // converts, at half rate — the chains slow down, they do not stop.
   const rate = keeper ? workSpeedFor(keeper, recipe.workKind) : 0.5;
   if (building.cycleActive) {
     building.progress += (dt * rate) / recipe.seconds;
@@ -76,7 +81,7 @@ export function tickConversion(state, building, keeper, dt) {
   return 'waiting';
 }
 
-// Where a harvester carries each resource: the building that wants it most,
+// Where a harvester carries a load: the building that wants it most,
 // falling back to the hearth steps as the hamlet's front porch.
 export function dropPointFor(state, resource) {
   const want = { peat: 'rick', reeds: 'rack', fish: 'smokehouse', thatch: 'hearth' }[resource];

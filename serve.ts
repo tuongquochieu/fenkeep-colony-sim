@@ -1,6 +1,10 @@
-// Fenkeep local server: serves game/ as static files on 127.0.0.1 so the
-// entry can be played and screenshot-captured without a build step.
+// Fenkeep — local server.
+//
+// Serves game/ as static files on 127.0.0.1 so the entry can be played
+// and screenshot-captured without a build step. Path traversal is
+// refused: nothing outside game/ is ever served.
 // Usage: node serve.ts [--port 8080]
+
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';

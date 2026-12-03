@@ -1,7 +1,11 @@
-// Fenkeep day clock: one day is 78 seconds of marsh light — dawn, day,
-// dusk, night. The clock only tracks time and reports boundary crossings;
-// boot.js applies the consequences (rations at dawn, lanterns at dusk,
-// the Wetmoon rising) so modules stay one-directional.
+// Fenkeep — the day clock and the Wetmoon forecast.
+//
+// One day is 78 seconds of marsh light: dawn, day, dusk, night. The clock
+// only tracks time and reports boundary crossings; simulation.js applies
+// the consequences (rations at dawn, lanterns at dusk, the Wetmoon rising)
+// so the modules stay one-directional. The forecast helpers here feed the
+// crisis strip in the top bar: how many days until the water rises, and
+// what it will take when it does.
 
 import { CONFIG } from './worldSeed.js';
 
@@ -27,8 +31,8 @@ export function isDark(phase) {
   return phase === 'night' || phase === 'dusk';
 }
 
-// Advance the clock by dt game-seconds. Returns the boundary events crossed
-// ('dusk', 'night', 'dawn') in order; dawn also rolls the day counter.
+// Advance by dt game-seconds; returns the boundary events crossed, in
+// order. Dawn rolls the day counter.
 export function advanceClock(clock, dt) {
   const events = [];
   let remaining = dt / CONFIG.daySeconds;
@@ -51,7 +55,6 @@ export function advanceClock(clock, dt) {
       } else if (clock.phase === 'dawn') { clock.phase = 'day'; events.push('day'); }
     }
   }
-  clock.phase = phaseAt(clock.t) === 'dawn' && clock.phase !== 'dawn' ? clock.phase : clock.phase;
   return events;
 }
 
@@ -65,6 +68,17 @@ export function wetmoonOnDay(day) {
   return day > 1 && (day - 1) % CONFIG.wetmoonEvery === 0;
 }
 
+// The crisis forecast, one line: "WETMOON IN 2 DAYS · WATER +1 → +2".
+// atRisk counts buildings the next rise will sag or sink, so the player
+// sees the cost of the coming water before it arrives.
+export function forecastText(state, atRisk) {
+  const until = daysUntilWetmoon(state.clock.day);
+  const w = state.map.waterLevel;
+  const when = until === 1 ? 'WETMOON TOMORROW' : `WETMOON IN ${until} DAYS`;
+  const risk = atRisk > 0 ? ` · ${atRisk} PLOT${atRisk === 1 ? '' : 'S'} AT RISK` : '';
+  return `${when} · WATER +${w} → +${w + 1}${risk}`;
+}
+
 export function dayReadout(state) {
   const { day } = state.clock;
   const w = state.map.waterLevel;
@@ -73,8 +87,8 @@ export function dayReadout(state) {
   return `DAY ${day} · ${when} · WATER +${w}`;
 }
 
-// Sky tint per phase: [r,g,b,alpha] overlay the renderer lays over the map.
-export function skyTint(phase, t) {
+// Sky tint per phase: an [r,g,b,alpha] wash the renderer lays over the map.
+export function skyTint(phase) {
   switch (phase) {
     case 'dawn': return [232, 176, 106, 0.16];
     case 'dusk': return [58, 44, 92, 0.34];

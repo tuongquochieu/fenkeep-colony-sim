@@ -1,15 +1,18 @@
-// Fenkeep simulation: creates the starting hamlet and advances the whole
-// marsh one fixed step at a time — clock boundaries, Wetmoon rises, dawn
-// rations, meter drift, job assignment, keeper movement, win and lose.
-// boot.js and the shot director both drive the game through stepSimulation,
-// so a screenshot and a playtest run the identical rules.
+// Fenkeep — the simulation.
+//
+// Creates the starting hamlet and advances the whole marsh one fixed step
+// at a time: clock boundaries, Wetmoon rises, dawn rations, meter drift,
+// job assignment, keeper movement, win and lose. boot.js (the live game)
+// and the shot director (the screenshots) both drive the world through
+// stepSimulation, so a screenshot and a playtest run the identical rules
+// a player does — nothing in a shot is staged outside the sim.
 
 import { createRng, CONFIG } from './worldSeed.js';
 import { createMap, tileAt } from './settlementMap.js';
 import { createKeepers, assignHousing, housedCapacity, activeKeepers, refreshMoods } from './colonistRoster.js';
-import { createClock, advanceClock, wetmoonOnDay } from './dayClock.js';
+import { createClock, advanceClock, wetmoonOnDay, daysUntilWetmoon } from './dayClock.js';
 import { createMeters, tickMeters, tickLanternBurnout, lightLanterns, dawnNeeds } from './needMeters.js';
-import { riseWater } from './waterline.js';
+import { riseWater, plotsAtRisk } from './waterline.js';
 import { assignJobs, stepKeepers, sendHome, wakeKeepers, say } from './haulJobs.js';
 import { recipeFor, tickConversion } from './productionChains.js';
 import { placeStanding } from './buildMenu.js';
@@ -50,7 +53,8 @@ export function createInitialState(seed = 1) {
     },
   };
 
-  // Boardwalk planks through the hamlet.
+  // Boardwalk planks through the hamlet: a cross the keepers actually
+  // prefer, because boardwalk is faster than marsh grass.
   for (let x = 4; x <= 12; x++) {
     const t = tileAt(map, x, 6);
     if (t && t.kind === 'ground') t.walkway = true;
@@ -60,9 +64,10 @@ export function createInitialState(seed = 1) {
     if (t && t.kind === 'ground') t.walkway = true;
   }
 
-  // The starting hamlet on the plateau: rack, hearth, rick across the top;
-  // two cots and a lantern below. Four beds for six keepers — the first
-  // thatch chain the player finishes houses the rest.
+  // The starting hamlet on the plateau: rack, hearth, rick across the
+  // top; two cots and a lantern below. Four beds for six keepers — the
+  // first thatch chain the player finishes houses the rest, and the
+  // chronicle says so on day one.
   placeStanding(state, 'rack', 4, 3);
   placeStanding(state, 'hearth', 7, 3);
   placeStanding(state, 'rick', 11, 3);
@@ -130,6 +135,16 @@ export function stepSimulation(state, dt) {
         say(state, 'The paths are dark. The keepers head home early.');
         sendHome(state);
       }
+      // The night before a Wetmoon, the chronicle warns by name: which
+      // plots the dawn water will sag or take.
+      if (daysUntilWetmoon(state.clock.day) === 1) {
+        const atRisk = plotsAtRisk(state);
+        if (atRisk.length > 0) {
+          say(state, `Wetmoon at dawn. ${atRisk.length} plot${atRisk.length === 1 ? '' : 's'} stand${atRisk.length === 1 ? 's' : ''} too low.`);
+        } else {
+          say(state, 'Wetmoon at dawn. Every plot clears the coming water.');
+        }
+      }
     } else if (ev === 'night') {
       sendHome(state);
     } else if (ev === 'dawn') {
@@ -154,7 +169,8 @@ export function stepSimulation(state, dt) {
   tickLanternBurnout(state);
   assignJobs(state);
   stepKeepers(state, dt);
-  // Converters with no tender on them still turn over, at half rate.
+  // Converters switched on with no tender standing at them still turn
+  // over, at half rate.
   for (const b of state.buildings) {
     if (b.state !== 'built' || !recipeFor(b.type)) continue;
     const tended = state.keepers.some(

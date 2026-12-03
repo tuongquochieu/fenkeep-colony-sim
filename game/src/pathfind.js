@@ -1,6 +1,10 @@
-// Fenkeep pathfinding: a small A* over the 24x15 tile grid. Keepers visibly
-// walk where they are told — the dotted path the player sees is this exact
-// route, so the search and the drawing never disagree.
+// Fenkeep — pathfinding.
+//
+// A small A* over the 24x15 grid, written for this game. The grid is tiny
+// enough that a linear-scan open list beats heap bookkeeping. Step cost
+// comes from walkSpeedAt, so keepers prefer boardwalk and dry ground over
+// wading flooded plots — and the dotted path drawn on screen is this exact
+// route, so the search and the picture never disagree.
 
 import { CONFIG } from './worldSeed.js';
 import { inMap, tileIndex, isWalkable, walkSpeedAt } from './settlementMap.js';
@@ -43,8 +47,8 @@ export function findPath(map, sx, sy, tx, ty) {
       const isTarget = nx === tx && ny === ty;
       if (!isTarget && !isWalkable(map, nx, ny)) continue;
       if (isTarget && !isWalkable(map, nx, ny)) {
-        // Target itself may be a work tile beside water; allow ending on it
-        // only when it is not water.
+        // A work tile (bog, reed bed) may end a path even though it is
+        // slow ground; open water never does.
         const t = map.tiles[tileIndex(nx, ny)];
         if (!t || t.kind === 'water') continue;
       }
@@ -61,8 +65,8 @@ export function findPath(map, sx, sy, tx, ty) {
   return null;
 }
 
-// Path to the best reachable tile adjacent to (tx,ty) — used for fishing
-// spots and building doors, where the keeper works from the bank.
+// Best path to any tile beside (tx, ty) — fishing spots and building
+// doors, where the keeper works from the bank rather than on the tile.
 export function findPathBeside(map, sx, sy, tx, ty) {
   let best = null;
   for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1]]) {

@@ -1,8 +1,11 @@
-// Fenkeep haul jobs: the designate-and-work system. The player clicks a
-// bog, a reed bed, a fishing spot, a building or a construction site; the
-// nearest free keeper walks there along a visible dotted path, works with a
-// swinging tool, carries the load home and deposits it. Every verb a keeper
-// shows is set here, so the screenshots read the sim truthfully.
+// Fenkeep — haul jobs: the designate-and-work system.
+//
+// The player clicks a bog, a reed bed, a fishing spot, a building or a
+// construction site. The nearest free keeper walks there along a visible
+// dotted path, works with a swinging tool, carries the load home on their
+// head and deposits it. Every verb a keeper shows — CUTTING PEAT, HAULING
+// THATCH, NEEDS FISH+PEAT — is set in this module, so the screenshots
+// read the simulation truthfully and a starved chain names its hunger.
 
 import { CONFIG } from './worldSeed.js';
 import { tileAt, doorTile, isWalkable, walkSpeedAt } from './settlementMap.js';
@@ -19,6 +22,14 @@ export function say(state, text) {
 
 let nextDesignationId = 1;
 
+function resourceAtTile(state, tile) {
+  if (!tile) return null;
+  if (tile.kind === 'peat') return 'peat';
+  if (tile.kind === 'reed') return 'reeds';
+  if (tile.kind === 'water' && state.map.fishingSpots.some((s) => s.x === tile.x && s.y === tile.y)) return 'fish';
+  return null;
+}
+
 export function designateHarvest(state, x, y) {
   const tile = tileAt(state.map, x, y);
   if (!tile) return false;
@@ -28,10 +39,7 @@ export function designateHarvest(state, x, y) {
     releaseDesignation(state, gone.id);
     return true;
   }
-  let resource = null;
-  if (tile.kind === 'peat') resource = 'peat';
-  else if (tile.kind === 'reed') resource = 'reeds';
-  else if (tile.kind === 'water' && state.map.fishingSpots.some((s) => s.x === x && s.y === y)) resource = 'fish';
+  const resource = resourceAtTile(state, tile);
   if (!resource) return false;
   state.designations.push({ id: nextDesignationId++, kind: 'harvest', resource, x, y });
   tile.designated = resource;
@@ -55,8 +63,10 @@ function releaseDesignation(state, designationId) {
   }
 }
 
+const TENDABLE = ['hearth', 'lantern', 'smokehouse', 'rack'];
+
 export function toggleTend(state, building) {
-  if (!['hearth', 'lantern', 'smokehouse', 'rack'].includes(building.type)) return false;
+  if (!TENDABLE.includes(building.type)) return false;
   building.tended = !building.tended;
   if (!building.tended) {
     for (const k of state.keepers) {
@@ -83,6 +93,15 @@ export function cancelKeeperJob(state, keeper) {
   keeper.verb = 'WAITING';
 }
 
+function assignTend(state, building, keeper) {
+  if (!TENDABLE.includes(building.type)) return false;
+  building.tended = true;
+  keeper.job = { kind: 'tend', buildingId: building.id, manual: true };
+  keeper.phase = 'toWork';
+  building.tenderId = keeper.id;
+  return true;
+}
+
 // Direct order: the selected keeper takes this target personally.
 export function orderKeeper(state, keeper, x, y) {
   const tile = tileAt(state.map, x, y);
@@ -95,12 +114,10 @@ export function orderKeeper(state, keeper, x, y) {
       keeper.phase = 'fetch';
       return true;
     }
-    if (b && b.state === 'built' && toggleTendSilent(state, b, keeper)) return true;
+    if (b && b.state === 'built' && assignTend(state, b, keeper)) return true;
   }
-  let resource = null;
-  if (tile.kind === 'peat') resource = 'peat';
-  else if (tile.kind === 'reed') resource = 'reeds';
-  else if (tile.kind === 'water') resource = 'fish';
+  let resource = resourceAtTile(state, tile);
+  if (!resource && tile.kind === 'water') resource = 'fish';
   if (resource) {
     let d = state.designations.find((dd) => dd.x === x && dd.y === y);
     if (!d) {
@@ -120,15 +137,6 @@ export function orderKeeper(state, keeper, x, y) {
   return false;
 }
 
-function toggleTendSilent(state, building, keeper) {
-  if (!['hearth', 'lantern', 'smokehouse', 'rack'].includes(building.type)) return false;
-  building.tended = true;
-  keeper.job = { kind: 'tend', buildingId: building.id, manual: true };
-  keeper.phase = 'toWork';
-  building.tenderId = keeper.id;
-  return true;
-}
-
 function nearestFreeKeeper(state, x, y) {
   let best = null;
   let bestD = Infinity;
@@ -140,7 +148,7 @@ function nearestFreeKeeper(state, x, y) {
 }
 
 // The harvester a build site may pull off work: designation hands first,
-// then directly ordered ones; tenders and builders are never stolen.
+// directly ordered ones last; tenders and builders are never stolen.
 function stealHarvester(state, x, y) {
   let best = null;
   let bestScore = Infinity;
@@ -155,24 +163,21 @@ function stealHarvester(state, x, y) {
 
 export function assignJobs(state) {
   if (state.over) return;
-  const phase = state.clock.phase;
-  const workingHours = phase !== 'night';
-  if (!workingHours) return;
+  if (state.clock.phase === 'night') return;
 
   // Tenders are manual orders only (click a keeper, then a building):
   // auto-drafting tenders starved the harvest designations.
 
-  // Build sites: up to two builders each. A site the player just staked
-  // outranks harvest work: if nobody is free, the nearest harvester is
-  // pulled off their designation (it waits, and reassigns afterwards).
+  // Build sites: up to two builders each. A freshly staked site outranks
+  // harvest work — with nobody free, the nearest harvester is pulled off
+  // their designation, which waits and reassigns afterwards. While the
+  // next material is out of stock, one waiting builder is enough.
   for (const site of state.buildings) {
     if (site.state !== 'site') continue;
     let builders = state.keepers.filter(
       (k) => !k.gone && k.job && k.job.kind === 'build' && k.job.buildingId === site.id,
     ).length;
     while (builders < 2) {
-      // While the next material is out of stock, one waiting builder is
-      // enough; drafting a second would starve the harvest that feeds it.
       const neededRes = Object.entries(site.materialsNeeded).find(
         ([res, n]) => (site.delivered[res] ?? 0) + (site.inTransit[res] ?? 0) < n,
       )?.[0];
@@ -187,7 +192,7 @@ export function assignJobs(state) {
     }
   }
 
-  // Harvest designations.
+  // Harvest designations: nearest free keeper takes each unworked flag.
   for (const d of state.designations) {
     const hasWorker = state.keepers.some(
       (k) => !k.gone && k.job && k.job.designationId === d.id,
@@ -292,8 +297,7 @@ function stepHarvest(state, k, dt) {
   if (k.phase === 'toWork') {
     k.verb = def.carryVerb.replace('HAULING', 'FOR');
     if (k.state !== 'walking') {
-      const beside = job.resource === 'fish';
-      if (!walkTo(state, k, job.x, job.y, beside)) { cancelKeeperJob(state, k); return; }
+      if (!walkTo(state, k, job.x, job.y, job.resource === 'fish')) { cancelKeeperJob(state, k); return; }
     }
     if (moveAlong(state, k, dt)) {
       k.phase = 'working';
@@ -312,8 +316,8 @@ function stepHarvest(state, k, dt) {
       if (!tile || tile.stock <= 0) { cancelKeeperJob(state, k); return; }
       tile.stock -= 1;
       if (tile.stock <= 0) {
-        // The designation walks to the nearest stocked tile of the same
-        // kind, so a bog or reed bed is worked across, not abandoned.
+        // The flag walks to the nearest stocked tile of the same kind, so
+        // a bog or reed bed is worked across rather than abandoned.
         const kind = job.resource === 'peat' ? 'peat' : 'reed';
         let next = null;
         let bestD = Infinity;
@@ -375,6 +379,7 @@ function stepTend(state, k, dt) {
     return;
   }
 
+  // Hearth tenders shuttle peat from the rick between stokes.
   if (k.phase === 'fetch') {
     k.verb = 'HAULING PEAT';
     if (k.state !== 'walking') {
@@ -402,7 +407,6 @@ function stepTend(state, k, dt) {
     return;
   }
 
-  // tending
   k.state = 'working';
   k.swingPhase += dt * 4;
   const recipe = recipeFor(building.type);
@@ -455,8 +459,8 @@ function stepBuild(state, k, dt) {
     k.verb = `FETCHING ${res.toUpperCase()}`;
     if (k.state !== 'walking') {
       if ((state.stocks[res] ?? 0) <= 0) {
-        // One builder waits on the missing material; any other builder
-        // on this site goes back to work instead of queueing idle.
+        // One builder waits on the missing material; a second goes back
+        // to work instead of queueing idle beside the stakes.
         const otherWaiting = state.keepers.some(
           (o) => o !== k && o.job && o.job.kind === 'build' && o.job.buildingId === site.id && o.phase === 'fetch',
         );
@@ -519,7 +523,8 @@ export function completeSite(state, site) {
   site.state = 'built';
   site.progress = 1;
   const def = BUILDINGS[site.type];
-  say(state, `The ${def.name.toLowerCase()} stands. ${site.elevation + def.stiltBonus >= state.map.waterLevel + 2 ? 'Its stilts are tall.' : 'Watch the water near it.'}`);
+  const tall = site.elevation + def.stiltBonus >= state.map.waterLevel + 2;
+  say(state, `The ${def.name.toLowerCase()} stands. ${tall ? 'Its stilts are tall.' : 'Watch the water near it.'}`);
   bleep('build');
   for (const k of state.keepers) {
     if (k.job && k.job.kind === 'build' && k.job.buildingId === site.id) {

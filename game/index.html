@@ -22,6 +22,8 @@
     <button id="btn-sound" class="tbtn" title="Sound on/off (M)">SND</button>
   </header>
 
+  <div id="forecast-strip" role="status">WETMOON IN 6 DAYS · WATER +0 → +1</div>
+
   <div id="stage-row">
     <div id="stage">
       <canvas id="map" width="384" height="240" aria-label="Fenkeep: a top-down stilt hamlet in a marsh. Click peat bogs, reed beds and water to set keepers to work; build cots, a smokehouse and lantern posts; keep the peat burning against the rising water."></canvas>
@@ -56,6 +58,10 @@
     </div>
 
     <aside id="side">
+      <section id="forecast" class="panel">
+        <h2>WETMOON FORECAST</h2>
+        <p id="forecast-body">Every plot clears the coming water.</p>
+      </section>
       <section id="resources" class="panel">
         <h2>STORES</h2>
         <div id="resource-list"></div>

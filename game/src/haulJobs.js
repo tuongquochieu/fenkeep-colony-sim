@@ -1,121 +1,146 @@
-// Fenkeep — haul jobs: the designate-and-work system.
+// Fenkeep — how work finds hands.
 //
-// The player clicks a bog, a reed bed, a fishing spot, a building or a
-// construction site. The nearest free keeper walks there along a visible
-// dotted path, works with a swinging tool, carries the load home on their
-// head and deposits it. Every verb a keeper shows — CUTTING PEAT, HAULING
-// THATCH, NEEDS FISH+PEAT — is set in this module, so the screenshots
-// read the simulation truthfully and a starved chain names its hunger.
+// The player speaks in flags and switches: a harvest designation says
+// "this tile, keep cutting", a tended building says "keep this mouth
+// fed". assignJobs turns those wishes into keeper jobs every tick —
+// build sites first, then harvest flags, then tenders for the switched
+// -on buildings, so a tender never starves a flag the player planted.
+// Each job is a small loop of phases (walk out, work, carry home) and
+// stepKeepers advances every loop by dt. A keeper ordered by hand keeps
+// that job until it finishes or the player cancels it; automatic jobs
+// dissolve the moment their reason does.
 
 import { CONFIG } from './worldSeed.js';
 import { tileAt, doorTile, isWalkable, walkSpeedAt } from './settlementMap.js';
 import { findPath, findPathBeside } from './pathfind.js';
 import { BUILDINGS } from './buildingCatalog.js';
 import { HARVEST_YIELDS, tickConversion, recipeFor, dropPointFor } from './productionChains.js';
-import { workSpeedFor, freeKeepers } from './colonistRoster.js';
+import { workSpeedFor, freeKeepers, assignHousing } from './colonistRoster.js';
 import { bleep } from './soundBleep.js';
+
+let nextDesignationId = 1;
+
+const TENDABLE = ['hearth', 'lantern', 'smokehouse', 'rack'];
 
 export function say(state, text) {
   state.chronicle.push({ day: state.clock.day, text });
-  if (state.chronicle.length > 40) state.chronicle.shift();
+  if (state.chronicle.length > 80) state.chronicle.splice(0, state.chronicle.length - 80);
 }
-
-let nextDesignationId = 1;
 
 function resourceAtTile(state, tile) {
   if (!tile) return null;
   if (tile.kind === 'peat') return 'peat';
   if (tile.kind === 'reed') return 'reeds';
-  if (tile.kind === 'water' && state.map.fishingSpots.some((s) => s.x === tile.x && s.y === tile.y)) return 'fish';
+  if (tile.kind === 'water') {
+    const spot = state.map.fishingSpots?.some((s) => s.x === tile.x && s.y === tile.y);
+    return spot ? 'fish' : null;
+  }
   return null;
+}
+
+function clearTileFlag(state, d) {
+  const t = tileAt(state.map, d.x, d.y);
+  if (t && !state.designations.some((o) => o.x === t.x && o.y === t.y)) {
+    t.designated = null;
+  }
+}
+
+function dropDesignation(state, d) {
+  const i = state.designations.findIndex((o) => o.id === d.id);
+  if (i >= 0) state.designations.splice(i, 1);
+  clearTileFlag(state, d);
+  for (const k of state.keepers) {
+    if (k.job && k.job.designationId === d.id) cancelKeeperJob(state, k);
+  }
 }
 
 export function designateHarvest(state, x, y) {
   const tile = tileAt(state.map, x, y);
-  if (!tile) return false;
-  const existing = state.designations.findIndex((d) => d.x === x && d.y === y);
-  if (existing >= 0) {
-    const [gone] = state.designations.splice(existing, 1);
-    releaseDesignation(state, gone.id);
-    return true;
-  }
   const resource = resourceAtTile(state, tile);
   if (!resource) return false;
+  const existing = state.designations.find((d) => d.x === x && d.y === y);
+  if (existing) {
+    dropDesignation(state, existing);
+    bleep('click');
+    return true;
+  }
   state.designations.push({ id: nextDesignationId++, kind: 'harvest', resource, x, y });
   tile.designated = resource;
+  bleep('click');
   return true;
 }
 
-function releaseDesignation(state, designationId) {
-  for (const k of state.keepers) {
-    if (k.job && k.job.designationId === designationId) {
-      k.job = null;
-      k.state = 'idle';
-      k.path = null;
-      k.carry = null;
-      k.verb = 'WAITING';
-    }
-  }
-  for (const t of state.map.tiles) {
-    if (t.designated && !state.designations.some((d) => d.x === t.x && d.y === t.y)) {
-      t.designated = null;
-    }
-  }
+function buildingById(state, id) {
+  return state.buildings.find((b) => b.id === id) || null;
 }
 
-const TENDABLE = ['hearth', 'lantern', 'smokehouse', 'rack'];
+function tenderOf(state, building) {
+  return state.keepers.find(
+    (k) => !k.gone && k.job && k.job.kind === 'tend' && k.job.buildingId === building.id,
+  ) || null;
+}
 
 export function toggleTend(state, building) {
   if (!TENDABLE.includes(building.type)) return false;
+  if (building.state !== 'built' && building.state !== 'sagging') return false;
   building.tended = !building.tended;
   if (!building.tended) {
-    for (const k of state.keepers) {
-      if (k.job && k.job.kind === 'tend' && k.job.buildingId === building.id) {
-        k.job = null; k.state = 'idle'; k.path = null; k.verb = 'WAITING';
-      }
-    }
+    const tender = tenderOf(state, building);
+    if (tender) cancelKeeperJob(state, tender);
     building.tenderId = null;
   }
+  bleep('click');
   return true;
+}
+
+function assignTend(state, building, keeper, manual = false) {
+  keeper.job = { kind: 'tend', buildingId: building.id, manual };
+  keeper.phase = 'toWork';
+  keeper.path = null;
+  building.tenderId = keeper.id;
 }
 
 export function cancelKeeperJob(state, keeper) {
-  if (keeper.job && keeper.job.kind === 'build') {
-    const site = state.buildings.find((b) => b.id === keeper.job.buildingId);
-    if (site && keeper.carry) {
+  if (keeper.job && keeper.job.kind === 'build' && keeper.carry) {
+    const site = buildingById(state, keeper.job.buildingId);
+    if (site) {
       site.inTransit[keeper.carry] = Math.max(0, (site.inTransit[keeper.carry] ?? 1) - 1);
+      state.stocks[keeper.carry] = (state.stocks[keeper.carry] ?? 0) + 1;
     }
   }
+  if (keeper.job && keeper.job.kind === 'tend') {
+    const b = buildingById(state, keeper.job.buildingId);
+    if (b && b.tenderId === keeper.id) b.tenderId = null;
+  }
   keeper.job = null;
-  keeper.state = 'idle';
   keeper.path = null;
+  keeper.phase = null;
   keeper.carry = null;
+  keeper.workKind = null;
+  keeper.state = 'idle';
   keeper.verb = 'WAITING';
 }
 
-function assignTend(state, building, keeper) {
-  if (!TENDABLE.includes(building.type)) return false;
-  building.tended = true;
-  keeper.job = { kind: 'tend', buildingId: building.id, manual: true };
-  keeper.phase = 'toWork';
-  building.tenderId = keeper.id;
-  return true;
-}
-
-// Direct order: the selected keeper takes this target personally.
 export function orderKeeper(state, keeper, x, y) {
+  if (!keeper || keeper.gone) return false;
   const tile = tileAt(state.map, x, y);
   if (!tile) return false;
   cancelKeeperJob(state, keeper);
-  if (tile.buildingId !== null) {
-    const b = state.buildings.find((bb) => bb.id === tile.buildingId);
+
+  if (tile.buildingId != null) {
+    const b = buildingById(state, tile.buildingId);
     if (b && b.state === 'site') {
       keeper.job = { kind: 'build', buildingId: b.id, manual: true };
       keeper.phase = 'fetch';
       return true;
     }
-    if (b && b.state === 'built' && assignTend(state, b, keeper)) return true;
+    if (b && TENDABLE.includes(b.type) && (b.state === 'built' || b.state === 'sagging')) {
+      b.tended = true;
+      assignTend(state, b, keeper, true);
+      return true;
+    }
   }
+
   let resource = resourceAtTile(state, tile);
   if (!resource && tile.kind === 'water') resource = 'fish';
   if (resource) {
@@ -129,6 +154,7 @@ export function orderKeeper(state, keeper, x, y) {
     keeper.phase = 'toWork';
     return true;
   }
+
   if (isWalkable(state.map, x, y)) {
     keeper.job = { kind: 'move', x, y, manual: true };
     keeper.phase = 'toWork';
@@ -139,382 +165,442 @@ export function orderKeeper(state, keeper, x, y) {
 
 function nearestFreeKeeper(state, x, y) {
   let best = null;
-  let bestD = Infinity;
+  let bestDist = Infinity;
   for (const k of freeKeepers(state)) {
-    const d = Math.abs(k.tileX - x) + Math.abs(k.tileY - y);
-    if (d < bestD) { bestD = d; best = k; }
+    const dist = Math.abs(k.tileX - x) + Math.abs(k.tileY - y);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = k;
+    }
   }
   return best;
 }
 
-// The harvester a build site may pull off work: designation hands first,
-// directly ordered ones last; tenders and builders are never stolen.
 function stealHarvester(state, x, y) {
   let best = null;
-  let bestScore = Infinity;
+  let bestDist = Infinity;
   for (const k of state.keepers) {
-    if (k.gone || k.leaving || k.stayedIn || !k.job || k.job.kind !== 'harvest') continue;
-    const d = Math.abs(k.tileX - x) + Math.abs(k.tileY - y);
-    const score = d + (k.job.manual ? 100 : 0);
-    if (score < bestScore) { bestScore = score; best = k; }
+    if (k.gone || k.leaving || k.stayedIn) continue;
+    if (!k.job || k.job.kind !== 'harvest' || k.job.manual) continue;
+    const dist = Math.abs(k.tileX - x) + Math.abs(k.tileY - y);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = k;
+    }
+  }
+  if (best) cancelKeeperJob(state, best);
+  return best;
+}
+
+function siteNeedsMaterial(site) {
+  return Object.entries(site.materialsNeeded ?? {}).some(
+    ([res, n]) => (site.delivered[res] ?? 0) + (site.inTransit[res] ?? 0) < n,
+  );
+}
+
+function stealTender(state, types) {
+  for (const type of types) {
+    for (const k of state.keepers) {
+      if (k.gone || k.leaving || k.stayedIn) continue;
+      if (!k.job || k.job.kind !== 'tend' || k.job.manual) continue;
+      const b = buildingById(state, k.job.buildingId);
+      if (b && b.type === type) {
+        cancelKeeperJob(state, k);
+        return k;
+      }
+    }
+  }
+  return null;
+}
+
+function bestFreeKeeper(state, x, y, workKind) {
+  let best = null;
+  let bestScore = -Infinity;
+  for (const k of freeKeepers(state)) {
+    const dist = Math.abs(k.tileX - x) + Math.abs(k.tileY - y);
+    const score = workSpeedFor(k, workKind) * 100 - dist;
+    if (score > bestScore) {
+      bestScore = score;
+      best = k;
+    }
   }
   return best;
 }
 
 export function assignJobs(state) {
-  if (state.over) return;
   if (state.clock.phase === 'night') return;
 
-  // Tenders are manual orders only (click a keeper, then a building):
-  // auto-drafting tenders starved the harvest designations.
-
-  // Build sites: up to two builders each. A freshly staked site outranks
-  // harvest work — with nobody free, the nearest harvester is pulled off
-  // their designation, which waits and reassigns afterwards. While the
-  // next material is out of stock, one waiting builder is enough.
-  for (const site of state.buildings) {
-    if (site.state !== 'site') continue;
-    let builders = state.keepers.filter(
-      (k) => !k.gone && k.job && k.job.kind === 'build' && k.job.buildingId === site.id,
-    ).length;
-    while (builders < 2) {
-      const neededRes = Object.entries(site.materialsNeeded).find(
-        ([res, n]) => (site.delivered[res] ?? 0) + (site.inTransit[res] ?? 0) < n,
-      )?.[0];
-      if (neededRes && (state.stocks[neededRes] ?? 0) <= 0 && builders >= 1) break;
-      const door = doorTile(state.map, site.x, site.y, site.w, site.h) || { x: site.x, y: site.y };
-      const k = nearestFreeKeeper(state, door.x, door.y) || stealHarvester(state, door.x, door.y);
-      if (!k) break;
-      cancelKeeperJob(state, k);
-      k.job = { kind: 'build', buildingId: site.id };
-      k.phase = 'fetch';
-      builders++;
+  // Harvest flags first: a flag the player planted is a promise, and a
+  // tender drafted over it starves every chain downstream.
+  for (const d of state.designations) {
+    const worked = state.keepers.some((k) => !k.gone && k.job && k.job.designationId === d.id);
+    if (worked) continue;
+    const workKind = HARVEST_YIELDS[d.resource]?.workKind ?? d.resource;
+    const k = bestFreeKeeper(state, d.x, d.y, workKind)
+      || stealTender(state, ['lantern', 'hearth']);
+    if (k) {
+      k.job = { kind: 'harvest', designationId: d.id, resource: d.resource, x: d.x, y: d.y };
+      k.phase = 'toWork';
     }
   }
 
-  // Harvest designations: nearest free keeper takes each unworked flag.
-  for (const d of state.designations) {
-    const hasWorker = state.keepers.some(
-      (k) => !k.gone && k.job && k.job.designationId === d.id,
-    );
-    if (hasWorker) continue;
-    const k = nearestFreeKeeper(state, d.x, d.y);
-    if (!k) break;
-    k.job = { kind: 'harvest', designationId: d.id, resource: d.resource, x: d.x, y: d.y };
-    k.phase = 'toWork';
+  for (const site of state.buildings) {
+    if (site.state !== 'site') continue;
+    const builders = state.keepers.filter(
+      (k) => !k.gone && k.job && k.job.kind === 'build' && k.job.buildingId === site.id,
+    ).length;
+    const wanted = siteNeedsMaterial(site) ? 2 : 1;
+    for (let slot = builders; slot < wanted; slot++) {
+      const k = bestFreeKeeper(state, site.x, site.y, 'build')
+        || stealTender(state, ['rack', 'smokehouse', 'lantern', 'hearth']);
+      if (!k) break;
+      k.job = { kind: 'build', buildingId: site.id };
+      k.phase = 'fetch';
+    }
   }
-}
 
-function setPath(keeper, path) {
-  if (!path || path.length === 0) return false;
-  keeper.path = path;
-  keeper.pathI = path.length > 1 ? 1 : 0;
-  keeper.state = 'walking';
-  return true;
-}
-
-function walkTo(state, keeper, tx, ty, beside = false) {
-  const path = beside
-    ? findPathBeside(state.map, keeper.tileX, keeper.tileY, tx, ty)
-    : findPath(state.map, keeper.tileX, keeper.tileY, tx, ty);
-  if (!path) {
-    keeper.state = 'idle';
-    keeper.verb = 'NO PATH';
-    return false;
+  // Hearth and lantern tenders keep the night at bay; recipe tenders
+  // only speed a conversion that already runs at half rate unattended,
+  // so they take whoever is left.
+  const tendOrder = ['hearth', 'lantern', 'smokehouse', 'rack'];
+  const tendTargets = state.buildings
+    .filter((b) => TENDABLE.includes(b.type) && b.tended && (b.state === 'built' || b.state === 'sagging'))
+    .sort((a, b) => tendOrder.indexOf(a.type) - tendOrder.indexOf(b.type));
+  for (const b of tendTargets) {
+    if (tenderOf(state, b)) continue;
+    const recipe = recipeFor(b.type);
+    const k = recipe
+      ? bestFreeKeeper(state, b.x, b.y, recipe.workKind)
+      : nearestFreeKeeper(state, b.x, b.y);
+    if (k) assignTend(state, b, k);
   }
-  return setPath(keeper, path);
-}
-
-function walkToBuilding(state, keeper, building) {
-  const door = doorTile(state.map, building.x, building.y, building.w, building.h);
-  if (!door) return false;
-  return walkTo(state, keeper, door.x, door.y);
-}
-
-function moveAlong(state, keeper, dt) {
-  if (!keeper.path || keeper.pathI >= keeper.path.length) return true;
-  const target = keeper.path[keeper.pathI];
-  const tx = target.x + 0.5;
-  const ty = target.y + 0.5;
-  const dx = tx - keeper.x;
-  const dy = ty - keeper.y;
-  const dist = Math.hypot(dx, dy);
-  const speed = walkSpeedAt(state.map, keeper.tileX, keeper.tileY);
-  const step = speed * dt;
-  keeper.walkPhase += dt * speed * 3.2;
-  if (Math.abs(dx) > 0.01) keeper.facing = dx > 0 ? 1 : -1;
-  if (dist <= step) {
-    keeper.x = tx;
-    keeper.y = ty;
-    keeper.tileX = target.x;
-    keeper.tileY = target.y;
-    keeper.pathI++;
-    return keeper.pathI >= keeper.path.length;
-  }
-  keeper.x += (dx / dist) * step;
-  keeper.y += (dy / dist) * step;
-  keeper.tileX = Math.floor(keeper.x);
-  keeper.tileY = Math.floor(keeper.y);
-  return false;
 }
 
 export function sendHome(state) {
   for (const k of state.keepers) {
-    if (k.gone || k.leaving || k.stayedIn) continue;
-    const nightDuty = k.job && k.job.kind === 'tend'
-      && ['lantern', 'hearth'].includes(
-        (state.buildings.find((b) => b.id === k.job.buildingId) || {}).type,
-      );
+    if (k.gone) continue;
+    const nightDuty = k.job && k.job.kind === 'tend' && (() => {
+      const b = buildingById(state, k.job.buildingId);
+      return b && (b.type === 'hearth' || b.type === 'lantern');
+    })();
     if (nightDuty) continue;
-    const cot = state.buildings.find((b) => b.id === k.homeCotId && b.state === 'built');
-    const hearth = state.buildings.find((b) => b.type === 'hearth' && b.state === 'built');
-    const home = cot || hearth;
-    k.phase = 'toHome';
-    k.verb = 'HEADING HOME';
-    if (home) walkToBuilding(state, k, home);
-    else { k.state = 'resting'; k.verb = 'RESTING'; }
+    cancelKeeperJob(state, k);
+    let home = { x: 8, y: 6 };
+    if (k.homeCotId != null) {
+      const cot = buildingById(state, k.homeCotId);
+      if (cot) home = doorTile(state.map, cot.x, cot.y, cot.w, cot.h) || home;
+    }
+    k.job = { kind: 'move', x: home.x, y: home.y, homeward: true };
+    k.phase = 'toWork';
   }
 }
 
 export function wakeKeepers(state) {
   for (const k of state.keepers) {
-    if (k.gone || k.leaving) continue;
-    if (k.stayedIn) { k.state = 'stayedIn'; k.verb = 'STAYED IN'; continue; }
-    k.state = 'idle';
-    k.path = null;
-    if (k.job) k.phase = k.job.kind === 'build' ? 'fetch' : 'toWork';
-    k.verb = 'WAITING';
+    if (k.gone) continue;
+    if (k.state === 'resting') {
+      k.state = 'idle';
+      k.verb = 'WAITING';
+    }
+    if (k.job && k.job.homeward) cancelKeeperJob(state, k);
+    k.stayedIn = false;
   }
+}
+
+// ---- movement ------------------------------------------------------------
+
+function planPath(state, k, tx, ty, beside = false) {
+  const path = beside
+    ? findPathBeside(state.map, k.tileX, k.tileY, tx, ty)
+    : findPath(state.map, k.tileX, k.tileY, tx, ty);
+  if (!path || path.length === 0) return false;
+  k.path = path;
+  k.pathI = path.length > 1 && path[0].x === k.tileX && path[0].y === k.tileY ? 1 : 0;
+  return true;
+}
+
+function walkToward(state, k, tx, ty, dt, beside = false) {
+  if (!k.path) {
+    if (!planPath(state, k, tx, ty, beside)) return 'blocked';
+  }
+  const target = k.path[k.pathI];
+  if (!target) {
+    k.path = null;
+    return 'arrived';
+  }
+  const destX = target.x + 0.5;
+  const destY = target.y + 0.5;
+  const dx = destX - k.x;
+  const dy = destY - k.y;
+  const dist = Math.hypot(dx, dy);
+  const speed = walkSpeedAt(state.map, k.tileX, k.tileY) || CONFIG.keeperSpeed;
+  const step = speed * dt;
+  k.state = 'walking';
+  k.walkPhase += dt * speed;
+  if (dx !== 0) k.facing = dx > 0 ? 1 : -1;
+  if (dist <= step || dist < 0.05) {
+    k.x = destX;
+    k.y = destY;
+    k.pathI += 1;
+    if (k.pathI >= k.path.length) {
+      k.path = null;
+      return 'arrived';
+    }
+  } else {
+    k.x += (dx / dist) * step;
+    k.y += (dy / dist) * step;
+  }
+  return 'walking';
+}
+
+function walkToBuilding(state, k, building, dt) {
+  const door = doorTile(state.map, building.x, building.y, building.w, building.h);
+  if (!door) return 'blocked';
+  return walkToward(state, k, door.x, door.y, dt);
+}
+
+// ---- job steps -----------------------------------------------------------
+
+function retargetDesignation(state, d) {
+  const kind = d.resource === 'peat' ? 'peat' : d.resource === 'reeds' ? 'reed' : null;
+  if (!kind) return false;
+  let best = null;
+  let bestDist = Infinity;
+  for (const t of state.map.tiles) {
+    if (t.kind !== kind || (t.stock ?? 0) <= 0) continue;
+    if (state.designations.some((o) => o.id !== d.id && o.x === t.x && o.y === t.y)) continue;
+    const dist = Math.abs(t.x - d.x) + Math.abs(t.y - d.y);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = t;
+    }
+  }
+  if (!best) return false;
+  clearTileFlag(state, d);
+  d.x = best.x;
+  d.y = best.y;
+  best.designated = d.resource;
+  return true;
+}
+
+function rotateFishingSpot(state, d) {
+  const spots = state.map.fishingSpots ?? [];
+  if (spots.length < 2) return;
+  const others = spots.filter((s) => !(s.x === d.x && s.y === d.y));
+  const pick = state.rng?.int ? state.rng.int(0, others.length - 1) : 0;
+  const next = others[pick];
+  clearTileFlag(state, d);
+  d.x = next.x;
+  d.y = next.y;
+  const t = tileAt(state.map, next.x, next.y);
+  if (t) t.designated = 'fish';
 }
 
 function stepHarvest(state, k, dt) {
   const job = k.job;
-  const def = HARVEST_YIELDS[job.resource];
-  const tile = tileAt(state.map, job.x, job.y);
-  const designationAlive = state.designations.some((d) => d.id === job.designationId);
-  if (job.designationId != null && !designationAlive) { cancelKeeperJob(state, k); return; }
+  const d = state.designations.find((o) => o.id === job.designationId);
+  if (!d) {
+    cancelKeeperJob(state, k);
+    return;
+  }
+  job.x = d.x;
+  job.y = d.y;
+  const yieldDef = HARVEST_YIELDS[job.resource];
+  const tile = tileAt(state.map, d.x, d.y);
 
-  if (k.phase === 'toWork') {
-    k.verb = def.carryVerb.replace('HAULING', 'FOR');
-    if (k.state !== 'walking') {
-      if (!walkTo(state, k, job.x, job.y, job.resource === 'fish')) { cancelKeeperJob(state, k); return; }
-    }
-    if (moveAlong(state, k, dt)) {
-      k.phase = 'working';
-      k.state = 'working';
-      k.workTimer = CONFIG.harvestSeconds / workSpeedFor(k, def.workKind);
-      k.verb = def.verb;
-      k.facing = job.x >= k.tileX ? 1 : -1;
-    }
-    return;
-  }
-  if (k.phase === 'working') {
-    k.swingPhase += dt * 6;
-    k.workTimer -= dt;
-    if (k.workTimer > 0) return;
-    if (job.resource !== 'fish') {
-      if (!tile || tile.stock <= 0) { cancelKeeperJob(state, k); return; }
-      tile.stock -= 1;
-      if (tile.stock <= 0) {
-        // The flag walks to the nearest stocked tile of the same kind, so
-        // a bog or reed bed is worked across rather than abandoned.
-        const kind = job.resource === 'peat' ? 'peat' : 'reed';
-        let next = null;
-        let bestD = Infinity;
-        for (const t of state.map.tiles) {
-          if (t.kind !== kind || t.stock <= 0 || t.designated) continue;
-          const d = Math.abs(t.x - tile.x) + Math.abs(t.y - tile.y);
-          if (d < bestD) { bestD = d; next = t; }
+  if (k.phase === 'toWork' || !k.phase) {
+    k.verb = yieldDef.verb;
+    const r = walkToward(state, k, d.x, d.y, dt, job.resource === 'fish');
+    if (r === 'blocked') {
+      if (!retargetDesignation(state, d)) dropDesignation(state, d);
+      k.path = null;
+    } else if (r === 'arrived') {
+      if (job.resource !== 'fish' && tile && (tile.stock ?? 0) <= 0) {
+        if (!retargetDesignation(state, d)) {
+          dropDesignation(state, d);
+          return;
         }
-        const idx = state.designations.findIndex((d) => d.id === job.designationId);
-        tile.designated = null;
-        if (next && idx >= 0) {
-          state.designations[idx].x = next.x;
-          state.designations[idx].y = next.y;
-          next.designated = job.resource;
-          job.x = next.x;
-          job.y = next.y;
-        } else {
-          if (idx >= 0) state.designations.splice(idx, 1);
-          say(state, `The ${job.resource === 'peat' ? 'bog' : 'reed bed'} is cut bare. It will grow back.`);
-        }
+        k.path = null;
+        return;
       }
+      k.phase = 'working';
+      k.workTimer = CONFIG.harvestSeconds * (job.resource === 'fish' ? 2.5 : 1);
+      k.workKind = yieldDef.workKind;
     }
-    k.carry = job.resource;
-    k.phase = 'toDrop';
-    k.state = 'idle';
-    k.verb = def.carryVerb;
     return;
   }
-  if (k.phase === 'toDrop') {
-    if (k.state !== 'walking') {
-      const drop = dropPointFor(state, job.resource);
-      if (!walkTo(state, k, drop.x, drop.y)) { cancelKeeperJob(state, k); return; }
+
+  if (k.phase === 'working') {
+    k.state = 'working';
+    k.verb = yieldDef.verb;
+    k.swingPhase += dt;
+    k.workTimer -= dt * workSpeedFor(k, yieldDef.workKind);
+    if (k.workTimer <= 0) {
+      if (tile && job.resource !== 'fish') tile.stock = Math.max(0, (tile.stock ?? 0) - 1);
+      k.carry = job.resource;
+      k.verb = yieldDef.carryVerb;
+      k.phase = 'carry';
+      k.path = null;
     }
-    if (moveAlong(state, k, dt)) {
+    return;
+  }
+
+  if (k.phase === 'carry') {
+    const drop = dropPointFor(state, job.resource);
+    const r = walkToward(state, k, drop.x, drop.y, dt, true);
+    if (r === 'arrived' || r === 'blocked') {
       state.stocks[job.resource] = (state.stocks[job.resource] ?? 0) + 1;
       k.carry = null;
-      bleep('deposit');
+      if (job.resource === 'fish') rotateFishingSpot(state, d);
+      const depleted = job.resource !== 'fish' && tile && (tile.stock ?? 0) <= 0;
+      if (depleted && !retargetDesignation(state, d)) {
+        dropDesignation(state, d);
+        return;
+      }
       k.phase = 'toWork';
-      k.state = 'idle';
+      k.path = null;
     }
   }
 }
 
 function stepTend(state, k, dt) {
-  const building = state.buildings.find((b) => b.id === k.job.buildingId);
-  if (!building || building.state !== 'built') { cancelKeeperJob(state, k); return; }
-  const def = BUILDINGS[building.type];
-
-  if (k.phase === 'toWork') {
-    k.verb = 'TO TEND';
-    if (k.state !== 'walking') {
-      if (!walkToBuilding(state, k, building)) { cancelKeeperJob(state, k); return; }
-    }
-    if (moveAlong(state, k, dt)) {
+  const b = buildingById(state, k.job.buildingId);
+  if (!b || !b.tended || (b.state !== 'built' && b.state !== 'sagging')) {
+    cancelKeeperJob(state, k);
+    return;
+  }
+  const def = BUILDINGS[b.type];
+  if (k.phase !== 'tending') {
+    k.verb = def.tendVerb ?? 'TENDING';
+    const r = walkToBuilding(state, k, b, dt);
+    if (r === 'blocked') {
+      cancelKeeperJob(state, k);
+    } else if (r === 'arrived') {
       k.phase = 'tending';
-      k.state = 'working';
-      k.tendTimer = 0;
+      k.path = null;
     }
     return;
   }
-
-  // Hearth tenders shuttle peat from the rick between stokes.
-  if (k.phase === 'fetch') {
-    k.verb = 'HAULING PEAT';
-    if (k.state !== 'walking') {
-      const rick = state.buildings.find((b) => b.type === 'rick' && b.state === 'built');
-      const ok = rick ? walkToBuilding(state, k, rick) : walkTo(state, k, k.tileX, k.tileY);
-      if (!ok) { k.phase = 'tending'; k.state = 'working'; return; }
-      k.carry = 'peat';
-    }
-    if (moveAlong(state, k, dt)) {
-      k.phase = 'return';
-      k.state = 'idle';
-    }
-    return;
-  }
-  if (k.phase === 'return') {
-    if (k.state !== 'walking') {
-      if (!walkToBuilding(state, k, building)) { k.phase = 'tending'; k.state = 'working'; return; }
-    }
-    if (moveAlong(state, k, dt)) {
-      k.carry = null;
-      k.phase = 'tending';
-      k.state = 'working';
-      k.tendTimer = 0;
-    }
-    return;
-  }
-
   k.state = 'working';
-  k.swingPhase += dt * 4;
-  const recipe = recipeFor(building.type);
+  k.swingPhase += dt;
+  const recipe = recipeFor(b.type);
   if (recipe) {
-    const result = tickConversion(state, building, k, dt);
+    const result = tickConversion(state, b, k, dt);
     k.verb = result === 'waiting' ? recipe.waitingVerb : recipe.verb;
-    if (result === 'done') bleep('chime');
-    return;
+    k.workKind = recipe.workKind;
+  } else {
+    k.verb = def.tendVerb ?? 'TENDING';
+    k.tendTimer += dt;
   }
-  if (building.type === 'hearth') {
-    k.verb = state.stocks.peat > 0 ? 'STOKING' : 'HEARTH COLD';
-    k.tendTimer = (k.tendTimer ?? 0) + dt;
-    if (k.tendTimer >= CONFIG.hearthBurnSeconds) {
-      k.tendTimer = 0;
-      k.phase = 'fetch';
-      k.state = 'idle';
+}
+
+function missingMaterial(state, site) {
+  for (const [res, n] of Object.entries(site.materialsNeeded ?? {})) {
+    if ((site.delivered[res] ?? 0) + (site.inTransit[res] ?? 0) < n) return res;
+  }
+  return null;
+}
+
+function materialsComplete(site) {
+  return Object.entries(site.materialsNeeded ?? {}).every(
+    ([res, n]) => (site.delivered[res] ?? 0) >= n,
+  );
+}
+
+function nearestPorch(state, k) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const b of state.buildings) {
+    if (b.state !== 'built' && b.state !== 'sagging') continue;
+    const door = doorTile(state.map, b.x, b.y, b.w, b.h);
+    if (!door) continue;
+    const dist = Math.abs(door.x - k.tileX) + Math.abs(door.y - k.tileY) + (b.type === 'hearth' ? 0 : 0.5);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = door;
     }
-    return;
   }
-  if (building.type === 'lantern') {
-    const dark = state.clock.phase === 'dusk' || state.clock.phase === 'night';
-    k.verb = building.lit ? 'LIGHTING' : dark ? 'LANTERN DARK' : 'TENDING';
-    return;
-  }
-  k.verb = def.tendVerb;
+  return best || { x: 8, y: 6 };
 }
 
 function stepBuild(state, k, dt) {
-  const site = state.buildings.find((b) => b.id === k.job.buildingId);
-  if (!site || site.state !== 'site') { cancelKeeperJob(state, k); return; }
+  const site = buildingById(state, k.job.buildingId);
+  if (!site || site.state !== 'site') {
+    cancelKeeperJob(state, k);
+    return;
+  }
   site.inTransit = site.inTransit || {};
+  site.delivered = site.delivered || {};
 
-  const neededMaterial = () => {
-    for (const [res, n] of Object.entries(site.materialsNeeded)) {
-      const have = (site.delivered[res] ?? 0) + (site.inTransit[res] ?? 0);
-      if (have < n) return res;
+  if (k.phase === 'fetch' || !k.phase) {
+    if (materialsComplete(site)) {
+      k.phase = 'build';
+      k.path = null;
+      return;
     }
-    return null;
-  };
-  const materialsDone = () => Object.entries(site.materialsNeeded)
-    .every(([res, n]) => (site.delivered[res] ?? 0) >= n);
-
-  if (k.phase === 'fetch') {
-    const res = neededMaterial();
+    const res = missingMaterial(state, site);
     if (!res) {
-      k.phase = materialsDone() ? 'hammer' : 'waitSite';
+      k.phase = 'build';
+      return;
+    }
+    if ((state.stocks[res] ?? 0) <= 0) {
+      k.verb = `NEEDS ${res.toUpperCase()}`;
       k.state = 'idle';
       return;
     }
+    const source = nearestPorch(state, k);
     k.verb = `FETCHING ${res.toUpperCase()}`;
-    if (k.state !== 'walking') {
-      if ((state.stocks[res] ?? 0) <= 0) {
-        // One builder waits on the missing material; a second goes back
-        // to work instead of queueing idle beside the stakes.
-        const otherWaiting = state.keepers.some(
-          (o) => o !== k && o.job && o.job.kind === 'build' && o.job.buildingId === site.id && o.phase === 'fetch',
-        );
-        if (otherWaiting) { cancelKeeperJob(state, k); return; }
-        k.verb = `NEEDS ${res.toUpperCase()}`;
-        return;
+    const r = walkToward(state, k, source.x, source.y, dt);
+    if (r === 'arrived' || r === 'blocked') {
+      if ((state.stocks[res] ?? 0) > 0) {
+        state.stocks[res] -= 1;
+        site.inTransit[res] = (site.inTransit[res] ?? 0) + 1;
+        k.carry = res;
+        k.verb = `HAULING ${res.toUpperCase()}`;
+        k.phase = 'deliver';
+        k.path = null;
       }
-      const drop = dropPointFor(state, res);
-      if (!walkTo(state, k, drop.x, drop.y)) { k.phase = 'waitSite'; return; }
-      state.stocks[res] -= 1;
-      site.inTransit[res] = (site.inTransit[res] ?? 0) + 1;
-      k.carry = res;
-      k.phase = 'toSite';
     }
     return;
   }
-  if (k.phase === 'toSite') {
-    k.verb = `HAULING ${(k.carry || '').toUpperCase()}`;
-    if (k.state !== 'walking') {
-      if (!walkToBuilding(state, k, site)) { k.phase = 'fetch'; return; }
-    }
-    if (moveAlong(state, k, dt)) {
+
+  if (k.phase === 'deliver') {
+    const r = walkToBuilding(state, k, site, dt);
+    if (r === 'arrived' || r === 'blocked') {
       if (k.carry) {
         site.delivered[k.carry] = (site.delivered[k.carry] ?? 0) + 1;
         site.inTransit[k.carry] = Math.max(0, (site.inTransit[k.carry] ?? 1) - 1);
         k.carry = null;
-        bleep('deposit');
       }
-      k.phase = 'fetch';
-      k.state = 'idle';
+      k.phase = materialsComplete(site) ? 'build' : 'fetch';
+      k.path = null;
     }
     return;
   }
-  if (k.phase === 'waitSite') {
-    k.verb = 'WAITING ON MATERIALS';
-    if (k.state !== 'walking') walkToBuilding(state, k, site);
-    else moveAlong(state, k, dt);
-    if (materialsDone()) { k.phase = 'hammer'; k.state = 'idle'; }
-    else if (neededMaterial()) { k.phase = 'fetch'; k.state = 'idle'; }
-    return;
-  }
-  if (k.phase === 'hammer') {
-    if (k.state !== 'walking' && k.state !== 'working') {
-      if (!walkToBuilding(state, k, site)) return;
-    }
-    if (k.state === 'walking') {
-      if (moveAlong(state, k, dt)) k.state = 'working';
+
+  if (k.phase === 'build') {
+    const r = walkToBuilding(state, k, site, dt);
+    if (r === 'walking') {
+      k.verb = 'BUILDING';
       return;
     }
+    k.state = 'working';
     k.verb = 'BUILDING';
-    k.swingPhase += dt * 7;
+    k.swingPhase += dt;
     site.progress += (dt * workSpeedFor(k, 'build')) / CONFIG.buildSeconds;
-    if (site.progress >= 1) {
-      completeSite(state, site);
+    if (site.progress >= 1) completeSite(state, site);
+  }
+}
+
+function stepMove(state, k, dt) {
+  const r = walkToward(state, k, k.job.x, k.job.y, dt);
+  k.verb = k.job.homeward ? 'HEADING HOME' : 'WALKING';
+  if (r === 'arrived' || r === 'blocked') {
+    const homeward = k.job.homeward;
+    cancelKeeperJob(state, k);
+    if (homeward) {
+      k.state = 'resting';
+      k.verb = 'RESTING';
     }
   }
 }
@@ -522,74 +608,45 @@ function stepBuild(state, k, dt) {
 export function completeSite(state, site) {
   site.state = 'built';
   site.progress = 1;
-  const def = BUILDINGS[site.type];
-  const tall = site.elevation + def.stiltBonus >= state.map.waterLevel + 2;
-  say(state, `The ${def.name.toLowerCase()} stands. ${tall ? 'Its stilts are tall.' : 'Watch the water near it.'}`);
-  bleep('build');
   for (const k of state.keepers) {
     if (k.job && k.job.kind === 'build' && k.job.buildingId === site.id) {
-      k.job = null; k.state = 'idle'; k.path = null; k.verb = 'WAITING';
+      cancelKeeperJob(state, k);
     }
   }
-  if (def.houses) {
-    state.flags.housingDirty = true;
-  }
+  assignHousing(state);
+  say(state, `The ${BUILDINGS[site.type].name.toLowerCase()} stands on its poles.`);
+  bleep('click');
 }
 
 export function stepKeepers(state, dt) {
   for (const k of state.keepers) {
     if (k.gone) continue;
-
-    if (k.leaving) {
-      k.verb = 'LEAVING';
-      if (k.state !== 'walking') {
-        const path = findPath(state.map, k.tileX, k.tileY, 0, Math.min(11, Math.max(3, k.tileY)));
-        if (path) setPath(k, path);
-        else { k.gone = true; continue; }
-      }
-      if (moveAlong(state, k, dt)) {
-        k.gone = true;
-        state.flags.housingDirty = true;
-      }
-      continue;
-    }
-
-    if (k.stayedIn) {
-      k.state = 'stayedIn';
-      k.verb = 'STAYED IN';
-      continue;
-    }
-
-    if (k.phase === 'toHome') {
-      if (k.state === 'walking' && moveAlong(state, k, dt)) {
-        k.state = 'resting';
-        k.verb = 'RESTING';
-        k.phase = 'rest';
-      }
-      continue;
-    }
-    if (k.phase === 'rest') continue;
-
+    k.tileX = Math.floor(k.x);
+    k.tileY = Math.floor(k.y);
     if (!k.job) {
-      k.state = 'idle';
-      k.verb = 'WAITING';
+      if (k.state !== 'resting') {
+        k.state = 'idle';
+        k.verb = 'WAITING';
+      }
       continue;
     }
-
     switch (k.job.kind) {
-      case 'harvest': stepHarvest(state, k, dt); break;
-      case 'tend': stepTend(state, k, dt); break;
-      case 'build': stepBuild(state, k, dt); break;
-      case 'move': {
-        k.verb = 'WALKING';
-        if (k.state !== 'walking') {
-          if (!walkTo(state, k, k.job.x, k.job.y)) cancelKeeperJob(state, k);
-        } else if (moveAlong(state, k, dt)) {
-          cancelKeeperJob(state, k);
-        }
+      case 'harvest':
+        stepHarvest(state, k, dt);
         break;
-      }
-      default: cancelKeeperJob(state, k);
+      case 'tend':
+        stepTend(state, k, dt);
+        break;
+      case 'build':
+        stepBuild(state, k, dt);
+        break;
+      case 'move':
+        stepMove(state, k, dt);
+        break;
+      default:
+        cancelKeeperJob(state, k);
     }
+    k.tileX = Math.floor(k.x);
+    k.tileY = Math.floor(k.y);
   }
 }

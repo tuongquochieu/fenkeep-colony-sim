@@ -1,12 +1,14 @@
-// Fenkeep — the world renderer.
+// Fenkeep — the world on canvas, the words in the margins.
 //
-// Tiles with contour edges, buildings and keepers depth-sorted, dotted
-// job paths, keeper name plates, the placement ghost, the night overlay
-// with lantern glow — and the crisis forecast drawn in-world when the
-// Wetmoon is near: a banner counting the days and naming how many plots
-// the next rise will take. Everything a screenshot shows is composed
-// here from live sim state; labels are diegetic cause-and-effect text
-// ("EAST RICK SANK · TOO LOW"), never instructions to the viewer.
+// renderWorld paints the 384x240 view in painter's order: tiles first,
+// then the flags the player planted, then buildings and keepers sorted
+// by their feet so a keeper south of a cot overlaps its stilts, then
+// the night itself — a tint, and lantern light punched back through it.
+// The forecast banner lives top-left inside the canvas so a screenshot
+// carries the warning even when the HTML strip is cropped away, and a
+// water gauge on the right edge shows the fen's level against the next
+// rise. Labels are plates: dark backing, paper text, one line each,
+// because at contact-sheet size anything fancier turns to mud.
 
 import { CONFIG, PALETTE } from './worldSeed.js';
 import { tileAt, canBuildAt } from './settlementMap.js';
@@ -20,274 +22,247 @@ import { ghostRisesLeft } from './buildMenu.js';
 const T = CONFIG.tile;
 
 export function viewTransform(state) {
-  const zoom = state.ui.zoom;
-  const viewW = CONFIG.viewW / zoom;
-  const viewH = CONFIG.viewH / zoom;
-  const camX = Math.max(0, Math.min(CONFIG.viewW - viewW, state.ui.camX));
-  const camY = Math.max(0, Math.min(CONFIG.viewH - viewH, state.ui.camY));
-  return { zoom, camX, camY, viewW, viewH };
+  const zoom = state.ui.zoom ?? 1;
+  return {
+    zoom,
+    camX: state.ui.camX ?? 0,
+    camY: state.ui.camY ?? 0,
+    viewW: CONFIG.viewW,
+    viewH: CONFIG.viewH,
+  };
 }
 
 export function screenToTile(state, sx, sy) {
   const { zoom, camX, camY } = viewTransform(state);
-  const wx = camX + sx / zoom;
-  const wy = camY + sy / zoom;
-  return { x: Math.floor(wx / T), y: Math.floor(wy / T), wx, wy };
+  return {
+    x: Math.floor((sx / zoom + camX) / T),
+    y: Math.floor((sy / zoom + camY) / T),
+  };
 }
 
-function drawContourEdges(ctx, map) {
-  ctx.fillStyle = 'rgba(26,22,18,0.35)';
-  for (const t of map.tiles) {
-    if (t.kind !== 'ground') continue;
-    const south = tileAt(map, t.x, t.y + 1);
-    if (south && south.kind === 'ground' && south.elevation < t.elevation) {
-      ctx.fillRect(t.x * T, t.y * T + T - 2, T, 2);
+function toScreen(state, wx, wy) {
+  const { zoom, camX, camY } = viewTransform(state);
+  return { x: (wx - camX) * zoom, y: (wy - camY) * zoom, zoom };
+}
+
+function plate(ctx, text, cx, y, border = PALETTE.paper) {
+  const w = measureText(text) + 6;
+  const x = Math.round(cx - w / 2);
+  ctx.fillStyle = 'rgba(16,12,8,0.82)';
+  ctx.fillRect(x, y, w, 11);
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 10);
+  drawText(ctx, text, x + 3, y + 2, PALETTE.paper);
+  return w;
+}
+
+function drawTiles(ctx, state, animT) {
+  const { zoom } = viewTransform(state);
+  for (const tile of state.map.tiles) {
+    const p = toScreen(state, tile.x * T, tile.y * T);
+    if (p.x < -T * zoom || p.y < -T * zoom) continue;
+    if (p.x > CONFIG.viewW || p.y > CONFIG.viewH) continue;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.scale(zoom, zoom);
+    drawTile(ctx, state.map, tile, 0, 0, animT);
+    ctx.restore();
+  }
+}
+
+function drawContourEdges(ctx, state) {
+  ctx.strokeStyle = 'rgba(26,22,18,0.35)';
+  ctx.lineWidth = 1;
+  for (const tile of state.map.tiles) {
+    if (tile.kind === 'water') continue;
+    const east = tileAt(state.map, tile.x + 1, tile.y);
+    const south = tileAt(state.map, tile.x, tile.y + 1);
+    const p = toScreen(state, tile.x * T, tile.y * T);
+    ctx.beginPath();
+    if (east && east.elevation !== tile.elevation) {
+      ctx.moveTo(p.x + T * p.zoom + 0.5, p.y);
+      ctx.lineTo(p.x + T * p.zoom + 0.5, p.y + T * p.zoom);
     }
-    const east = tileAt(map, t.x + 1, t.y);
-    if (east && east.kind === 'ground' && east.elevation < t.elevation) {
-      ctx.fillRect(t.x * T + T - 2, t.y * T, 2, T);
+    if (south && south.elevation !== tile.elevation) {
+      ctx.moveTo(p.x, p.y + T * p.zoom + 0.5);
+      ctx.lineTo(p.x + T * p.zoom, p.y + T * p.zoom + 0.5);
     }
+    ctx.stroke();
   }
 }
 
 function drawDesignations(ctx, state, animT) {
   for (const d of state.designations) {
-    const px = d.x * T;
-    const py = d.y * T;
-    ctx.fillStyle = PALETTE.timberDark;
-    ctx.fillRect(px + 7, py + 2, 1, 9);
+    const p = toScreen(state, d.x * T, d.y * T);
+    const pulse = Math.sin(animT * 4 + d.x) > 0 ? 1 : 0;
+    ctx.strokeStyle = PALETTE.paper;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(p.x + 1.5, p.y + 1.5, T * p.zoom - 3, T * p.zoom - 3);
     ctx.fillStyle = PALETTE.lantern;
-    ctx.beginPath();
-    ctx.moveTo(px + 8, py + 2);
-    ctx.lineTo(px + 14, py + 4);
-    ctx.lineTo(px + 8, py + 6);
-    ctx.closePath();
-    ctx.fill();
-    drawResourceIcon(ctx, d.resource, px + 4, py + 8);
-    if (d.resource === 'fish') {
-      const r = 3 + ((animT * 2) % 3);
-      ctx.strokeStyle = 'rgba(231,220,198,0.7)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(px + 8, py + 9, r, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-  }
-}
-
-function drawPaths(ctx, state) {
-  for (const k of state.keepers) {
-    if (!k.path || k.state !== 'walking') continue;
-    for (let i = k.pathI; i < k.path.length; i++) {
-      const p = k.path[i];
-      ctx.fillStyle = PALETTE.ink;
-      ctx.fillRect(p.x * T + 6, p.y * T + 6, 4, 4);
-      ctx.fillStyle = PALETTE.lanternBright;
-      ctx.fillRect(p.x * T + 7, p.y * T + 7, 2, 2);
-    }
-    const last = k.path[k.path.length - 1];
-    ctx.fillStyle = PALETTE.ink;
-    ctx.fillRect(last.x * T + 5, last.y * T + 5, 6, 6);
-    ctx.fillStyle = PALETTE.lanternBright;
-    ctx.fillRect(last.x * T + 6, last.y * T + 6, 4, 4);
-  }
-}
-
-function plate(ctx, text, cx, y, border, color) {
-  const w = measureText(text) + 6;
-  const x = Math.round(Math.max(1, Math.min(CONFIG.viewW - w - 1, cx - w / 2)));
-  ctx.fillStyle = 'rgba(26,22,18,0.9)';
-  ctx.fillRect(x, y, w, 9);
-  ctx.strokeStyle = border;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 8);
-  drawText(ctx, text, x + 3, y + 1, color);
-}
-
-function keeperLabel(ctx, keeper) {
-  const showVerb = !['WAITING', 'RESTING'].includes(keeper.verb);
-  if (!showVerb && !keeper.stayedIn && !keeper.leaving) return;
-  const cx = keeper.x * T;
-  const name = keeper.name;
-  const verb = keeper.verb;
-  const w = Math.max(measureText(name), measureText(verb)) + 6;
-  const h = 17;
-  const x = Math.round(Math.max(1, Math.min(CONFIG.viewW - w - 1, cx - w / 2)));
-  const y = Math.round(Math.max(1, keeper.y * T - 26));
-  ctx.fillStyle = 'rgba(26,22,18,0.9)';
-  ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = keeper.stayedIn || keeper.leaving ? PALETTE.danger : PALETTE.ink;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-  drawText(ctx, name, x + 3, y + 1, keeper.color === '#c6a15a' ? '#ffd98a' : '#e7dcc6');
-  drawText(ctx, verb, x + 3, y + 9, keeper.stayedIn || keeper.leaving ? '#ff9a8a' : '#f59a3c');
-}
-
-const SHORT_NAME = {
-  hearth: 'HEARTH', lantern: 'LANTERN', smokehouse: 'SMOKEHOUSE',
-  cot: 'COT', rick: 'RICK', rack: 'RACK',
-};
-
-function buildingLabel(ctx, state, building) {
-  const cx = (building.x + building.w / 2) * T;
-  const stage = deteriorationStage(state, building);
-  if (stage === 'sunk') {
-    const side = building.x >= 15 ? 'EAST' : building.x <= 6 ? 'WEST' : 'MIDDLE';
-    let text = `${side} ${SHORT_NAME[building.type]} SANK · TOO LOW`;
-    if (measureText(text) > 150) text = `${side} ${SHORT_NAME[building.type]} SANK`;
-    plate(ctx, text, cx, building.y * T - 13, PALETTE.danger, '#ff9a8a');
-  } else if (stage === 'sagging') {
-    // Short plates: neighbouring buildings share a row, and the forecast
-    // panel carries the full sentence. The plate only has to shout.
-    plate(ctx, 'SAGGING', cx, building.y * T - 11, PALETTE.danger, '#ff9a8a');
-  } else if (stage === 'low') {
-    plate(ctx, 'LOW', cx, building.y * T - 11, PALETTE.lantern, '#f59a3c');
+    ctx.fillRect(p.x + 7 * p.zoom, p.y + (2 + pulse) * p.zoom, 2 * p.zoom, 5 * p.zoom);
+    ctx.fillRect(p.x + 7 * p.zoom, p.y + (7 + pulse) * p.zoom, 1 * p.zoom, 4 * p.zoom);
   }
 }
 
 function drawGhost(ctx, state) {
-  const type = state.ui.chosenBuilding;
-  const hover = state.ui.hoverTile;
-  if (!type || !hover) return;
-  const def = BUILDINGS[type];
-  const valid = canBuildAt(state.map, hover.x, hover.y, def.w, def.h);
-  const px = hover.x * T;
-  const py = hover.y * T;
-  ctx.fillStyle = valid ? 'rgba(78,122,53,0.4)' : 'rgba(179,58,43,0.45)';
-  ctx.fillRect(px, py, def.w * T, def.h * T);
-  ctx.strokeStyle = valid ? '#e7dcc6' : PALETTE.danger;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(px + 0.5, py + 0.5, def.w * T - 1, def.h * T - 1);
-  ctx.globalAlpha = 0.55;
-  drawBuilding(ctx, { type, state: 'built', w: def.w, h: def.h, lit: false, cycleActive: false, progress: 0 }, px, py, 0);
+  const ui = state.ui;
+  if (!ui.buildOpen || !ui.chosenBuilding || !ui.hoverTile) return;
+  const def = BUILDINGS[ui.chosenBuilding];
+  const { x, y } = ui.hoverTile;
+  const ok = canBuildAt(state.map, x, y, def.w, def.h);
+  const p = toScreen(state, x * T, y * T);
+  const w = def.w * T * p.zoom;
+  const h = def.h * T * p.zoom;
+  ctx.globalAlpha = 0.45;
+  ctx.fillStyle = ok ? PALETTE.good : PALETTE.danger;
+  ctx.fillRect(p.x, p.y, w, h);
   ctx.globalAlpha = 1;
-  if (valid) {
-    // The ghost answers the only question that matters on this plot:
-    // how many Wetmoon rises would it survive here?
-    const rises = ghostRisesLeft(state, type, hover.x, hover.y);
-    const text = rises >= 5 ? 'SURVIVES 5+ RISES' : `SURVIVES ${rises} RISE${rises === 1 ? '' : 'S'}`;
-    plate(ctx, text, px + (def.w * T) / 2, py - 12, rises <= 1 ? PALETTE.danger : PALETTE.ink, rises <= 1 ? '#ff9a8a' : '#e7dcc6');
+  ctx.strokeStyle = PALETTE.paper;
+  ctx.strokeRect(p.x + 0.5, p.y + 0.5, w - 1, h - 1);
+  const rises = ghostRisesLeft(state, ui.chosenBuilding, x, y);
+  const label = ok ? `SURVIVES ${rises} RISES` : 'CANNOT BUILD HERE';
+  plate(ctx, label, p.x + w / 2, Math.max(2, p.y - 14), ok ? PALETTE.paper : PALETTE.danger);
+}
+
+function keeperTag(ctx, state, keeper) {
+  const p = toScreen(state, keeper.x * T, keeper.y * T);
+  const selected = state.ui.selectedKeeperId === keeper.id;
+  const label = selected ? `${keeper.name} ${keeper.verb}` : keeper.name;
+  plate(ctx, label, p.x, p.y - 26 * p.zoom, selected ? PALETTE.lanternBright : PALETTE.paper);
+}
+
+function buildingTag(ctx, state, building) {
+  const p = toScreen(state, (building.x + building.w / 2) * T, building.y * T);
+  const stage = deteriorationStage(state, building);
+  if (building.state === 'sunk') {
+    plate(ctx, 'SUNK', p.x, p.y + 8 * p.zoom, PALETTE.danger);
+    return;
+  }
+  if (building.state === 'site') {
+    plate(ctx, 'BUILDING', p.x, p.y - 14 * p.zoom);
+    return;
+  }
+  if (stage === 'sagging') {
+    plate(ctx, 'SAGGING', p.x, p.y - 14 * p.zoom, PALETTE.danger);
+  } else if (stage === 'low') {
+    plate(ctx, 'LOW', p.x, p.y - 14 * p.zoom, PALETTE.lanternBright);
+  } else if (state.ui.selectedBuildingId === building.id) {
+    plate(ctx, BUILDINGS[building.type].name, p.x, p.y - 14 * p.zoom, PALETTE.lanternBright);
   }
 }
 
-function drawLanternGlows(ctx, state, animT) {
+function drawSprites(ctx, state, animT) {
+  const drawables = [];
   for (const b of state.buildings) {
-    if (b.type === 'lantern' && b.state === 'built' && b.lit) {
-      const cx = b.x * T + 8;
-      const cy = b.y * T + 4;
-      const flicker = 1 + Math.sin(animT * 7 + b.id) * 0.08;
-      for (const [r, a] of [[30, 0.10], [21, 0.14], [13, 0.2]]) {
-        ctx.fillStyle = `rgba(245,154,60,${a})`;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r * flicker, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    drawables.push({ sortY: (b.y + b.h) * T, kind: 'building', ref: b });
+  }
+  for (const k of state.keepers) {
+    if (k.gone) continue;
+    drawables.push({ sortY: k.y * T, kind: 'keeper', ref: k });
+  }
+  drawables.sort((a, b) => a.sortY - b.sortY);
+  for (const d of drawables) {
+    if (d.kind === 'building') {
+      const b = d.ref;
+      const p = toScreen(state, b.x * T, b.y * T);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.scale(p.zoom, p.zoom);
+      drawBuilding(ctx, b, 0, 0, animT, deteriorationStage(state, b));
+      ctx.restore();
+      buildingTag(ctx, state, b);
+    } else {
+      const k = d.ref;
+      const p = toScreen(state, k.x * T, k.y * T);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.scale(p.zoom, p.zoom);
+      drawKeeper(ctx, k, 0, -6, animT);
+      ctx.restore();
+      keeperTag(ctx, state, k);
     }
-    if (b.type === 'hearth' && b.state === 'built' && b.lit) {
-      const cx = b.x * T + 16;
-      const cy = b.y * T + 20;
-      ctx.fillStyle = 'rgba(245,154,60,0.16)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 15, 0, Math.PI * 2);
-      ctx.fill();
-    }
+  }
+}
+
+function drawNightAndLanterns(ctx, state, animT) {
+  const [r, g, b, a] = skyTint(state.clock.phase);
+  if (a > 0) {
+    ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
+    ctx.fillRect(0, 0, CONFIG.viewW, CONFIG.viewH);
+  }
+  const dark = state.clock.phase === 'dusk' || state.clock.phase === 'night';
+  if (!dark) return;
+  for (const building of state.buildings) {
+    if (!building.lit) continue;
+    const cx = (building.x + building.w / 2) * T;
+    const cy = (building.y + building.h / 2) * T;
+    const p = toScreen(state, cx, cy);
+    const radius = 34 * p.zoom * (1 + Math.sin(animT * 3 + building.id) * 0.05);
+    const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, radius);
+    grad.addColorStop(0, 'rgba(245,154,60,0.35)');
+    grad.addColorStop(1, 'rgba(245,154,60,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
   }
 }
 
 function drawWaterGauge(ctx, state, animT) {
-  const gx = CONFIG.viewW - 9;
-  const gy = CONFIG.viewH - 52;
-  ctx.fillStyle = 'rgba(26,22,18,0.85)';
-  ctx.fillRect(gx - 1, gy - 10, 10, 56);
-  for (let i = 0; i <= 5; i++) {
-    const y = gy + 40 - i * 8;
-    ctx.fillStyle = i <= state.map.waterLevel ? PALETTE.lanternBright : 'rgba(231,220,198,0.35)';
-    ctx.fillRect(gx + 1, y, 6, 3);
-  }
-  drawText(ctx, 'W', gx + 2, gy - 9, '#e7dcc6');
-  if (state.ui.wetmoonTomorrow) {
-    const bob = Math.sin(animT * 4) > 0 ? 0 : 1;
-    drawText(ctx, '↑', gx + 2, gy - 18 - bob, PALETTE.lanternBright);
-  }
+  const x = CONFIG.viewW - 21;
+  const top = 34;
+  const height = 120;
+  ctx.fillStyle = 'rgba(16,12,8,0.82)';
+  ctx.fillRect(x - 3, top - 12, 17, height + 26);
+  ctx.strokeStyle = PALETTE.paper;
+  ctx.strokeRect(x - 2.5, top - 11.5, 16, height + 25);
+  drawText(ctx, 'H2O', x - 1, top - 9, PALETTE.paper);
+  const level = state.map.waterLevel;
+  const maxLevel = 6;
+  const fillH = Math.min(height, (level / maxLevel) * height);
+  ctx.fillStyle = PALETTE.waterLight;
+  ctx.fillRect(x, top + height - fillH, 11, fillH);
+  const nextY = top + height - ((level + 1) / maxLevel) * height;
+  ctx.fillStyle = PALETTE.danger;
+  ctx.fillRect(x - 2, nextY, 15, 1);
+  drawText(ctx, `+${level}`, x, top + height + 4, PALETTE.paper);
 }
 
-// The crisis forecast banner: shown in-world when the Wetmoon is two
-// days out or closer, so the threat reads even in a cropped thumbnail.
 function drawForecastBanner(ctx, state) {
-  const until = daysUntilWetmoon(state.clock.day);
-  if (until > 2 || state.over) return;
+  const days = daysUntilWetmoon(state.clock.day);
+  if (days > 2) return;
   const atRisk = plotsAtRisk(state).length;
-  const w = state.map.waterLevel;
-  const line1 = until === 1 ? 'WETMOON TOMORROW' : `WETMOON IN ${until} DAYS`;
-  const line2 = `WATER +${w} → +${w + 1}${atRisk > 0 ? ` · ${atRisk} AT RISK` : ' · ALL PLOTS CLEAR'}`;
-  const bw = Math.max(measureText(line1), measureText(line2)) + 12;
-  // Anchored top-left: the peat bogs and their keeper plates own the
-  // top-right of the frame.
-  const x = 4;
-  const y = 4;
-  ctx.fillStyle = 'rgba(26,22,18,0.92)';
-  ctx.fillRect(x, y, bw, 20);
-  ctx.strokeStyle = atRisk > 0 ? PALETTE.danger : PALETTE.lantern;
+  const text = days === 0
+    ? `WETMOON TODAY · ${atRisk} AT RISK`
+    : `WETMOON IN ${days}D · ${atRisk} AT RISK`;
+  const w = measureText(text) + 8;
+  ctx.fillStyle = days === 0 ? PALETTE.danger : 'rgba(16,12,8,0.88)';
+  ctx.fillRect(4, 4, w, 13);
+  ctx.strokeStyle = PALETTE.lanternBright;
+  ctx.strokeRect(4.5, 4.5, w - 1, 12);
+  drawText(ctx, text, 8, 7, PALETTE.paper);
+}
+
+function drawSelectionRing(ctx, state) {
+  const id = state.ui.selectedBuildingId;
+  if (id == null) return;
+  const b = state.buildings.find((bb) => bb.id === id);
+  if (!b) return;
+  const p = toScreen(state, b.x * T, b.y * T);
+  ctx.strokeStyle = PALETTE.lanternBright;
   ctx.lineWidth = 1;
-  ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, 19);
-  drawText(ctx, line1, x + 6, y + 2, '#f59a3c');
-  drawText(ctx, line2, x + 6, y + 11, atRisk > 0 ? '#ff9a8a' : '#e7dcc6');
+  ctx.strokeRect(p.x - 1.5, p.y - 1.5, b.w * T * p.zoom + 3, b.h * T * p.zoom + 3);
 }
 
 export function renderWorld(ctx, state, animT) {
-  const { zoom, camX, camY } = viewTransform(state);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = PALETTE.water;
   ctx.fillRect(0, 0, CONFIG.viewW, CONFIG.viewH);
-  ctx.setTransform(zoom, 0, 0, zoom, -camX * zoom, -camY * zoom);
-
-  for (const tile of state.map.tiles) {
-    drawTile(ctx, state.map, tile, tile.x * T, tile.y * T, animT);
-  }
-  drawContourEdges(ctx, state.map);
+  drawTiles(ctx, state, animT);
+  drawContourEdges(ctx, state);
   drawDesignations(ctx, state, animT);
-
-  const drawables = [];
-  for (const b of state.buildings) {
-    drawables.push({ y: (b.y + b.h) * T, kind: 'building', b });
-  }
-  for (const k of state.keepers) {
-    if (!k.gone) drawables.push({ y: k.y * T + 14, kind: 'keeper', k });
-  }
-  drawables.sort((a, b) => a.y - b.y);
-
-  drawPaths(ctx, state);
-
-  for (const d of drawables) {
-    if (d.kind === 'building') {
-      drawBuilding(ctx, d.b, d.b.x * T, d.b.y * T, animT, deteriorationStage(state, d.b));
-    } else {
-      if (state.ui.selectedKeeperId === d.k.id) {
-        ctx.strokeStyle = PALETTE.lanternBright;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.ellipse(d.k.x * T, d.k.y * T + 13, 8, 3.5, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      drawKeeper(ctx, d.k, d.k.x * T - 5, d.k.y * T - 7, animT);
-    }
-  }
-
   drawGhost(ctx, state);
-
-  for (const b of state.buildings) buildingLabel(ctx, state, b);
-  for (const k of state.keepers) {
-    if (!k.gone) keeperLabel(ctx, k);
-  }
-
-  const [r, g, bl, a] = skyTint(state.clock.phase);
-  if (a > 0) {
-    ctx.fillStyle = `rgba(${r},${g},${bl},${a})`;
-    ctx.fillRect(camX, camY, CONFIG.viewW / zoom, CONFIG.viewH / zoom);
-  }
-  drawLanternGlows(ctx, state, animT);
-
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  drawForecastBanner(ctx, state);
+  drawSprites(ctx, state, animT);
+  drawSelectionRing(ctx, state);
+  drawNightAndLanterns(ctx, state, animT);
   drawWaterGauge(ctx, state, animT);
+  drawForecastBanner(ctx, state);
 }

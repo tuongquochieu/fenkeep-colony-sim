@@ -1,11 +1,14 @@
-// Fenkeep — production chains.
+// Fenkeep — three chains, one stockpile.
 //
-// Two conversions carry the whole economy: reeds weave into thatch on the
-// Reed Rack (thatch unlocks the tall Stilt Cots), and fish plus peat smoke
-// into rations in the Smokehouse (raw fish feeds no one). Each conversion
-// is a tended cycle with a visible progress bar; a starved chain says
-// what it is waiting for in the tender's verb. Harvest yields live here
-// too, so the job system reads one table for work and reward.
+// Reeds become thatch on the rack, fish and peat become rations in the
+// smokehouse, and everything raw starts as a keeper swinging at a tile:
+// peat from the dark beds, reeds from the shallows, fish from the
+// marked water. A conversion cycle drinks its inputs when it starts
+// and pays its outputs when it finishes; a tender standing at the
+// building works at trade speed, and a building left switched on with
+// nobody home still converts at half rate — the chains slow down, they
+// do not stop. Harvesters carry each load to the building that wants
+// it most, or to the hearth steps when nothing does.
 
 import { workSpeedFor } from './colonistRoster.js';
 
@@ -37,11 +40,14 @@ export const HARVEST_YIELDS = {
 };
 
 export function recipeFor(buildingType) {
-  return RECIPES[buildingType] || null;
+  return RECIPES[buildingType] ?? null;
 }
 
 export function inputsAvailable(stocks, recipe) {
-  return Object.entries(recipe.inputs).every(([res, n]) => (stocks[res] ?? 0) >= n);
+  for (const [res, n] of Object.entries(recipe.inputs)) {
+    if ((stocks[res] ?? 0) < n) return false;
+  }
+  return true;
 }
 
 export function missingInput(stocks, recipe) {
@@ -51,43 +57,50 @@ export function missingInput(stocks, recipe) {
   return null;
 }
 
-// Advance one conversion cycle. A tender works at their trade speed; a
-// building left switched on with nobody standing at it still converts at
-// half rate — the chains slow down, they do not stop.
-// Returns 'working' | 'waiting' | 'done'.
+function payInputs(state, recipe) {
+  for (const [res, n] of Object.entries(recipe.inputs)) {
+    state.stocks[res] -= n;
+  }
+}
+
+function payOutputs(state, recipe) {
+  for (const [res, n] of Object.entries(recipe.outputs)) {
+    state.stocks[res] = (state.stocks[res] ?? 0) + n;
+  }
+}
+
+// Advance one conversion cycle by dt. Returns 'working' while a cycle
+// runs, 'waiting' when the inputs are not in the stockpile, and 'done'
+// on the tick a cycle pays out.
 export function tickConversion(state, building, keeper, dt) {
   const recipe = recipeFor(building.type);
   if (!recipe) return 'done';
   const rate = keeper ? workSpeedFor(keeper, recipe.workKind) : 0.5;
-  if (building.cycleActive) {
-    building.progress += (dt * rate) / recipe.seconds;
-    if (building.progress >= 1) {
-      building.progress = 0;
-      building.cycleActive = false;
-      for (const [res, n] of Object.entries(recipe.outputs)) {
-        state.stocks[res] = (state.stocks[res] ?? 0) + n;
-      }
-      building.cyclesDone = (building.cyclesDone ?? 0) + 1;
-      return 'done';
-    }
-    return 'working';
-  }
-  if (inputsAvailable(state.stocks, recipe)) {
-    for (const [res, n] of Object.entries(recipe.inputs)) state.stocks[res] -= n;
+  if (!building.cycleActive) {
+    if (!inputsAvailable(state.stocks, recipe)) return 'waiting';
+    payInputs(state, recipe);
     building.cycleActive = true;
     building.progress = 0;
-    return 'working';
   }
-  return 'waiting';
+  building.progress += (dt * rate) / recipe.seconds;
+  if (building.progress >= 1) {
+    building.progress = 0;
+    building.cycleActive = false;
+    building.cyclesDone = (building.cyclesDone ?? 0) + 1;
+    payOutputs(state, recipe);
+    return 'done';
+  }
+  return 'working';
 }
 
-// Where a harvester carries a load: the building that wants it most,
-// falling back to the hearth steps as the hamlet's front porch.
+const DROP_WANT = { peat: 'rick', reeds: 'rack', fish: 'smokehouse', thatch: 'hearth' };
+
 export function dropPointFor(state, resource) {
-  const want = { peat: 'rick', reeds: 'rack', fish: 'smokehouse', thatch: 'hearth' }[resource];
-  const target = state.buildings.find((b) => b.type === want && b.state === 'built')
-    || state.buildings.find((b) => b.type === 'hearth' && b.state === 'built')
-    || state.buildings.find((b) => b.state === 'built');
+  const want = DROP_WANT[resource];
+  const standing = state.buildings.filter((b) => b.state === 'built' || b.state === 'sagging');
+  const target = standing.find((b) => b.type === want)
+    || standing.find((b) => b.type === 'hearth')
+    || standing[0];
   if (!target) return { x: 8, y: 6 };
   return { x: target.x, y: target.y + target.h };
 }
